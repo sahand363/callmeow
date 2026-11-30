@@ -167,6 +167,13 @@ private fun CallScreen(onAccept: () -> Unit) {
             Text(s.peer?.display ?: "", color = Color.White, fontSize = if (showRemoteVideo) 20.sp else 28.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             Text(statusText(s), color = Color.White.copy(alpha = 0.7f), fontSize = 15.sp)
+            if (s.state == CallState.Active && s.rttMs >= 0) {
+                Text(
+                    "${s.rttMs} ms" + if (s.route.isNotEmpty()) " · ${s.route}" else "",
+                    color = Color.White.copy(alpha = 0.45f),
+                    fontSize = 12.sp,
+                )
+            }
             Spacer(Modifier.weight(1f))
 
             when (s.state) {

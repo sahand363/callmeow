@@ -24,6 +24,7 @@ type Config struct {
 	TurnTLSPort       int    `json:"turn_tls_port"`       // 5349 (0 = off)
 	RelayOnly         bool   `json:"relay_only"`          // force all media through our TURN server
 	MaxVideoKbps      int    `json:"max_video_kbps"`      // quality ceiling sent to clients
+	ConfigRev         int    `json:"config_rev"`          // one-time migrations of old defaults
 	SMSEnabled        bool   `json:"sms_enabled"`         // phone verification by SMS (off by default)
 	SMSProviderURL    string `json:"sms_provider_url"`    // generic HTTP gateway, {phone} and {code} placeholders
 	AutoBlockRejects  int    `json:"auto_block_rejects"`  // auto-block sender after N rejected requests (0 = off)
@@ -53,7 +54,8 @@ func defaultConfig() *Config {
 		TurnPort:         3478,
 		TurnTLSPort:      5349,
 		RelayOnly:        true,
-		MaxVideoKbps:     2500,
+		MaxVideoKbps:     1200,
+		ConfigRev:        1,
 		AutoBlockRejects: 3,
 		RegistrationOpen: true,
 		DataDir:          "/var/lib/callmeow",
@@ -71,8 +73,17 @@ func loadConfig() (*Config, error) {
 		return nil, err
 	}
 	c := defaultConfig()
+	c.ConfigRev = 0
 	if err := json.Unmarshal(b, c); err != nil {
 		return nil, err
+	}
+	if c.ConfigRev < 1 {
+		// 0.2.3: 2500 kbps video caused queueing delay on typical mobile links; 1200 keeps 540p smooth
+		if c.MaxVideoKbps == 2500 {
+			c.MaxVideoKbps = 1200
+		}
+		c.ConfigRev = 1
+		_ = saveConfig(c)
 	}
 	return c, nil
 }

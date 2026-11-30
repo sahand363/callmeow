@@ -66,6 +66,8 @@ data class CallUi(
     val startedAt: Long = 0,
     val endReason: String = "",
     val reconnecting: Boolean = false,
+    val rttMs: Int = -1,
+    val route: String = "",
 )
 
 /** One call at a time: signaling over the socket, media over WebRTC through the user's TURN server. */
@@ -92,7 +94,14 @@ object CallManager {
     private var remoteSet = false
     private var ref: String = ""
     private var acceptedHere = false
-    private var maxKbps = 2500
+    private var maxKbps = 1200
+    private var statsJob: Job? = null
+
+    // 540p is the sweet spot on mobile links: sharp on a phone screen, about half the bits of 720p,
+    // so the uplink doesn't queue up (queueing is what turns into a second of delay).
+    private const val CAP_W = 960
+    private const val CAP_H = 540
+    private const val CAP_FPS = 30
     private var proximity: PowerManager.WakeLock? = null
     private var prevAudioMode = AudioManager.MODE_NORMAL
     private var resetJob: Job? = null
@@ -165,7 +174,7 @@ object CallManager {
         val on = !ui.value.camOn
         videoTrack?.setEnabled(on)
         try {
-            if (on) capturer?.startCapture(1280, 720, 30) else capturer?.stopCapture()
+            if (on) capturer?.startCapture(CAP_W, CAP_H, CAP_FPS) else capturer?.stopCapture()
         } catch (_: Exception) {
         }
         ui.update { it.copy(camOn = on) }
@@ -275,7 +284,7 @@ object CallManager {
         } catch (e: Exception) {
             return false
         }
-        maxKbps = ice.optInt("max_video_kbps", 2500).coerceIn(300, 8000)
+        maxKbps = ice.optInt("max_video_kbps", 1200).coerceIn(300, 8000)
         val servers = ice.optJSONArray("ice_servers")?.objects().orEmpty().map { s ->
             val urlsArr = s.optJSONArray("urls")
             val urls = if (urlsArr != null) (0 until urlsArr.length()).map { urlsArr.getString(it) } else listOf(s.optString("urls"))
@@ -291,6 +300,11 @@ object CallManager {
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
             rtcpMuxPolicy = PeerConnection.RtcpMuxPolicy.REQUIRE
             continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY
+            // Cap the audio jitter buffer at ~1 s (default is ~4 s) and let it shrink quickly after a
+            // burst, so a bad moment doesn't leave the whole call lagging. It still grows when the
+            // network is jittery, which keeps audio from breaking up.
+            audioJitterBufferMaxPackets = 50
+            audioJitterBufferFastAccelerate = true
         }
         remoteSet = false
         synchronized(pendingIce) { pendingIce.clear() }
@@ -298,7 +312,16 @@ object CallManager {
         pc = p
 
         audioSource = f.createAudioSource(MediaConstraints())
-        audioTrack = f.createAudioTrack("meow-audio", audioSource).also { p.addTrack(it, listOf("meow")) }
+        audioTrack = f.createAudioTrack("meow-audio", audioSource).also { t ->
+            val aSender = p.addTrack(t, listOf("meow"))
+            try {
+                // voice first: when bandwidth is short, video gives way before audio does
+                val ap = aSender.parameters
+                ap.encodings.forEach { it.bitratePriority = 4.0 }
+                aSender.setParameters(ap)
+            } catch (_: Exception) {
+            }
+        }
 
         if (video) startCamera(f, p)
         startAudio(video)
@@ -313,14 +336,17 @@ object CallManager {
         val src = f.createVideoSource(false)
         cap.initialize(helper, ctx, src.capturerObserver)
         try {
-            cap.startCapture(1280, 720, 30)
+            cap.startCapture(CAP_W, CAP_H, CAP_FPS)
         } catch (_: Exception) {
         }
         val track = f.createVideoTrack("meow-video", src)
         val sender = p.addTrack(track, listOf("meow"))
         try {
             val params = sender.parameters
-            params.encodings.forEach { it.maxBitrateBps = maxKbps * 1000 }
+            params.encodings.forEach {
+                it.maxBitrateBps = maxKbps * 1000
+                it.maxFramerate = CAP_FPS
+            }
             params.degradationPreference = RtpParameters.DegradationPreference.BALANCED
             sender.setParameters(params)
         } catch (_: Exception) {
@@ -385,8 +411,11 @@ object CallManager {
         override fun onConnectionChange(newState: PeerConnection.PeerConnectionState) {
             scope.launch {
                 when (newState) {
-                    PeerConnection.PeerConnectionState.CONNECTED -> ui.update {
-                        it.copy(state = CallState.Active, reconnecting = false, startedAt = if (it.startedAt == 0L) System.currentTimeMillis() else it.startedAt)
+                    PeerConnection.PeerConnectionState.CONNECTED -> {
+                        ui.update {
+                            it.copy(state = CallState.Active, reconnecting = false, startedAt = if (it.startedAt == 0L) System.currentTimeMillis() else it.startedAt)
+                        }
+                        startStats()
                     }
                     PeerConnection.PeerConnectionState.DISCONNECTED -> ui.update { it.copy(reconnecting = true) }
                     PeerConnection.PeerConnectionState.FAILED -> {
@@ -413,6 +442,35 @@ object CallManager {
         override fun onRemoveStream(s: MediaStream?) {}
         override fun onDataChannel(d: DataChannel?) {}
         override fun onRenegotiationNeeded() {}
+    }
+
+    // ---------------------------------------------------------------- link stats
+
+    /** Every 2 s: round-trip time and how media travels, shown small on the call screen. */
+    private fun startStats() {
+        if (statsJob?.isActive == true) return
+        statsJob = scope.launch {
+            while (true) {
+                val p = pc ?: break
+                p.getStats { report ->
+                    val all = report.statsMap
+                    val pair = all.values.firstOrNull {
+                        it.type == "candidate-pair" && it.members["state"] == "succeeded" && it.members["nominated"] == true
+                    } ?: return@getStats
+                    val rtt = (pair.members["currentRoundTripTime"] as? Number)?.toDouble()
+                    val local = all[pair.members["localCandidateId"] as? String]
+                    val type = local?.members?.get("candidateType") as? String
+                    val proto = (local?.members?.get("relayProtocol") ?: local?.members?.get("protocol")) as? String
+                    val route = when (type) {
+                        "relay" -> "relay ${proto?.uppercase() ?: ""}".trim()
+                        null -> ""
+                        else -> "direct ${proto?.uppercase() ?: ""}".trim()
+                    }
+                    scope.launch { ui.update { it.copy(rttMs = rtt?.let { r -> (r * 1000).toInt() } ?: -1, route = route) } }
+                }
+                delay(2000)
+            }
+        }
     }
 
     // ---------------------------------------------------------------- audio routing
@@ -477,6 +535,7 @@ object CallManager {
     }
 
     private fun release() {
+        statsJob?.cancel(); statsJob = null
         localVideo.value = null
         remoteVideo.value = null
         try {
