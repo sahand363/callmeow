@@ -29,7 +29,7 @@ func usage() {
 usage:
   callmeow-server serve                 run the server
   callmeow-server set-admin USER PASS   set panel login
-  callmeow-server set KEY VALUE         set a config value (domain, public_ip, cert_file, key_file, listen, relay_only, turn_tls_port)
+  callmeow-server set KEY VALUE         set a config value (domain, public_ip, cert_file, key_file, listen, relay_only, turn_port, turn_tls_port)
   callmeow-server info                  print panel URL and status as JSON
   callmeow-server version`)
 }
@@ -81,6 +81,8 @@ func main() {
 				c.Listen = v
 			case "relay_only":
 				c.RelayOnly = v == "true"
+			case "turn_port":
+				c.TurnPort, _ = strconv.Atoi(v)
 			case "turn_tls_port":
 				c.TurnTLSPort, _ = strconv.Atoi(v)
 			case "default_cc":
