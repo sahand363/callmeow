@@ -1,7 +1,7 @@
 name: release
 
-# Push a tag like v0.2.0 (or publish a release with a new tag on GitHub) to build and publish.
-# Pushes to main build everything too, so you can see errors early; only tags publish a release.
+# Publish a release on GitHub with a new tag like 0.2.3 or v0.2.3 to build and attach the files.
+# Pushes to main build everything too, so you can see errors early; only releases publish.
 on:
   push:
     branches: [main]
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
       - id: v
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF#refs/tags/v}"; else V="$(cat VERSION)-dev.${GITHUB_RUN_NUMBER}"; fi
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then V="${GITHUB_REF_NAME#v}"; else V="$(cat VERSION)-dev.${GITHUB_RUN_NUMBER}"; fi
           echo "name=$V" >> "$GITHUB_OUTPUT"
 
   server:
@@ -91,7 +91,7 @@ jobs:
 
   publish:
     needs: [version, server, android]
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'release'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
