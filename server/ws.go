@@ -26,11 +26,65 @@ type Hub struct {
 }
 
 type activeCall struct {
-	ID     int64
-	Caller int64
-	Callee int64
-	Video  bool
-	timer  *time.Timer
+	ID       int64
+	Caller   int64
+	Callee   int64
+	Video    bool
+	timer    *time.Timer
+	answered bool
+	pingAt   map[int64]time.Time // last call_ping per side (0.2.5+ apps ping every 10 s)
+}
+
+// A call is dropped when a side that has been pinging goes quiet, or when a side
+// stays offline, so a lost "call_end" can never leave someone stuck as busy.
+const (
+	callPingTimeout   = 35 * time.Second
+	callOfflineGrace  = 30 * time.Second
+	callJanitorPeriod = 10 * time.Second
+)
+
+func init() { go hub.janitor() }
+
+func (h *Hub) janitor() {
+	for range time.Tick(callJanitorPeriod) {
+		var stale []int64
+		h.mu.RLock()
+		for id, ac := range h.calls {
+			if !ac.answered {
+				continue // ringing calls have their own 45 s timeout
+			}
+			for _, uid := range []int64{ac.Caller, ac.Callee} {
+				if t, ok := ac.pingAt[uid]; ok && time.Since(t) > callPingTimeout {
+					stale = append(stale, id)
+					break
+				}
+			}
+		}
+		h.mu.RUnlock()
+		for _, id := range stale {
+			h.endCall(id, "ended", 0)
+		}
+	}
+}
+
+// endCallsOf ends calls for a user who has been offline for the whole grace period.
+func (h *Hub) scheduleOfflineCheck(uid int64) {
+	time.AfterFunc(callOfflineGrace, func() {
+		if h.isOnline(uid) {
+			return
+		}
+		var ids []int64
+		h.mu.RLock()
+		for id, ac := range h.calls {
+			if ac.answered && (ac.Caller == uid || ac.Callee == uid) {
+				ids = append(ids, id)
+			}
+		}
+		h.mu.RUnlock()
+		for _, id := range ids {
+			h.endCall(id, "ended", uid)
+		}
+	})
 }
 
 var hub = &Hub{clients: map[int64]map[*client]bool{}, calls: map[int64]*activeCall{}}
@@ -59,6 +113,7 @@ func (h *Hub) remove(c *client) {
 	if last {
 		_, _ = db.Exec(`UPDATE users SET last_seen=? WHERE id=?`, now(), c.uid)
 		h.broadcastPresence(c.uid, false)
+		h.scheduleOfflineCheck(c.uid)
 	}
 }
 
@@ -290,6 +345,9 @@ func (c *client) handle(ev map[string]any) {
 			c.reply(map[string]any{"type": "call_failed", "ref": ev["ref"], "reason": "not_allowed"})
 			return
 		}
+		// the app allows one call at a time, so any call the server still has for the caller
+		// (including an old one with this same person) is a leftover: close it
+		hub.endUserCalls(c.uid)
 		if hub.busy(to) {
 			c.reply(map[string]any{"type": "call_failed", "ref": ev["ref"], "reason": "busy"})
 			return
@@ -300,7 +358,7 @@ func (c *client) handle(ev map[string]any) {
 		}
 		res, _ := db.Exec(`INSERT INTO calls(caller,callee,video,started_at) VALUES(?,?,?,?)`, c.uid, to, v, now())
 		id, _ := res.LastInsertId()
-		ac := &activeCall{ID: id, Caller: c.uid, Callee: to, Video: video}
+		ac := &activeCall{ID: id, Caller: c.uid, Callee: to, Video: video, pingAt: map[int64]time.Time{}}
 		ac.timer = time.AfterFunc(45*time.Second, func() { hub.endCall(id, "missed", 0) })
 		hub.mu.Lock()
 		hub.calls[id] = ac
@@ -315,6 +373,9 @@ func (c *client) handle(ev map[string]any) {
 			return
 		}
 		ac.timer.Stop()
+		hub.mu.Lock()
+		ac.answered = true
+		hub.mu.Unlock()
 		_, _ = db.Exec(`UPDATE calls SET status='answered', answered_at=? WHERE id=?`, now(), ac.ID)
 		hub.send(ac.Caller, map[string]any{"type": "call_accepted", "call_id": ac.ID})
 		// tell the callee's other devices to stop ringing
@@ -336,6 +397,19 @@ func (c *client) handle(ev map[string]any) {
 				status = "missed"
 			}
 			hub.endCall(ac.ID, status, c.uid)
+		}
+
+	case "call_ping":
+		id := num(ev["call_id"])
+		hub.mu.Lock()
+		ac := hub.calls[id]
+		if ac != nil && (ac.Caller == c.uid || ac.Callee == c.uid) {
+			ac.pingAt[c.uid] = time.Now()
+		}
+		hub.mu.Unlock()
+		if ac == nil {
+			// the app thinks it's in a call the server already ended: tell it
+			c.reply(map[string]any{"type": "call_ended", "call_id": id, "status": "ended", "by": 0})
 		}
 
 	case "call_signal": // sdp offer/answer, ice candidates, renegotiation, camera toggles
@@ -371,6 +445,20 @@ func (h *Hub) busy(uid int64) bool {
 		}
 	}
 	return false
+}
+
+func (h *Hub) endUserCalls(uid int64) {
+	var ids []int64
+	h.mu.RLock()
+	for id, ac := range h.calls {
+		if ac.Caller == uid || ac.Callee == uid {
+			ids = append(ids, id)
+		}
+	}
+	h.mu.RUnlock()
+	for _, id := range ids {
+		h.endCall(id, "ended", uid)
+	}
 }
 
 func (h *Hub) endCall(id int64, status string, by int64) {

@@ -108,6 +108,24 @@ object CallManager {
 
     fun init(c: Context) {
         ctx = c.applicationContext
+        keepalive()
+    }
+
+    private var keepaliveJob: Job? = null
+
+    /** While a call is live, tell the server every 10 s. If the server already ended the call
+     *  (a lost hang-up), it answers with call_ended and this side cleans up too. */
+    private fun keepalive() {
+        if (keepaliveJob != null) return
+        keepaliveJob = scope.launch {
+            while (true) {
+                delay(10_000)
+                val s = ui.value
+                if (s.callId != 0L && (s.state == CallState.Connecting || s.state == CallState.Active)) {
+                    Socket.send(json("type" to "call_ping", "call_id" to s.callId))
+                }
+            }
+        }
     }
 
     val busy: Boolean get() = ui.value.state != CallState.Idle && ui.value.state != CallState.Ended
@@ -264,9 +282,11 @@ object CallManager {
     private fun ensureFactory(): PeerConnectionFactory {
         factory?.let { return it }
         PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(ctx).createInitializationOptions())
+        // WebRTC's own echo canceller (AEC3) instead of the phone's: many phones' built-in AEC
+        // mutes your voice while the other side talks (half-duplex). AEC3 keeps both directions open.
         val adm = JavaAudioDeviceModule.builder(ctx)
-            .setUseHardwareAcousticEchoCanceler(Build.VERSION.SDK_INT >= 29)
-            .setUseHardwareNoiseSuppressor(Build.VERSION.SDK_INT >= 29)
+            .setUseHardwareAcousticEchoCanceler(false)
+            .setUseHardwareNoiseSuppressor(false)
             .createAudioDeviceModule()
         val f = PeerConnectionFactory.builder()
             .setAudioDeviceModule(adm)
@@ -311,7 +331,11 @@ object CallManager {
         val p = f.createPeerConnection(config, observer) ?: return false
         pc = p
 
-        audioSource = f.createAudioSource(MediaConstraints())
+        audioSource = f.createAudioSource(MediaConstraints().apply {
+            listOf("googEchoCancellation", "googAutoGainControl", "googNoiseSuppression", "googHighpassFilter").forEach {
+                mandatory.add(MediaConstraints.KeyValuePair(it, "true"))
+            }
+        })
         audioTrack = f.createAudioTrack("meow-audio", audioSource).also { t ->
             val aSender = p.addTrack(t, listOf("meow"))
             try {
