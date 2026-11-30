@@ -83,6 +83,8 @@ func main() {
 				c.RelayOnly = v == "true"
 			case "turn_tls_port":
 				c.TurnTLSPort, _ = strconv.Atoi(v)
+			case "default_cc":
+				c.DefaultCC = strings.TrimPrefix(v, "+")
 			case "panel_path":
 				c.PanelPath = "/" + strings.Trim(v, "/")
 			default:

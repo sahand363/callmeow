@@ -1,0 +1,37 @@
+package app.callmeow.net
+
+import android.content.Context
+import android.content.SharedPreferences
+
+object Prefs {
+    private lateinit var sp: SharedPreferences
+
+    fun init(c: Context) {
+        sp = c.getSharedPreferences("meow", Context.MODE_PRIVATE)
+    }
+
+    var server: String
+        get() = sp.getString("server", "") ?: ""
+        set(v) = sp.edit().putString("server", v).apply()
+    var token: String
+        get() = sp.getString("token", "") ?: ""
+        set(v) = sp.edit().putString("token", v).apply()
+    var myId: Long
+        get() = sp.getLong("my_id", 0)
+        set(v) = sp.edit().putLong("my_id", v).apply()
+    var myPhone: String
+        get() = sp.getString("my_phone", "") ?: ""
+        set(v) = sp.edit().putString("my_phone", v).apply()
+    var myName: String
+        get() = sp.getString("my_name", "") ?: ""
+        set(v) = sp.edit().putString("my_name", v).apply()
+    var askedBattery: Boolean
+        get() = sp.getBoolean("asked_battery", false)
+        set(v) = sp.edit().putBoolean("asked_battery", v).apply()
+
+    val loggedIn: Boolean get() = token.isNotEmpty() && server.isNotEmpty()
+
+    fun logout() {
+        sp.edit().remove("token").remove("my_id").remove("my_phone").remove("my_name").apply()
+    }
+}

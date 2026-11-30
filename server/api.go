@@ -38,12 +38,17 @@ func readJSON(r *http.Request, v any) error {
 
 var nonDigits = regexp.MustCompile(`[^0-9+]`)
 
-// normalizePhone keeps digits and a leading +. 09121234567 and +989121234567 are kept as typed;
-// clients should send international format.
+// normalizePhone turns 0912..., 0098912..., 98912... and +98912... into one form: +98912...
 func normalizePhone(p string) string {
 	p = nonDigits.ReplaceAllString(strings.TrimSpace(p), "")
 	if strings.HasPrefix(p, "00") {
 		p = "+" + p[2:]
+	} else if strings.HasPrefix(p, "0") {
+		if cc := strings.TrimPrefix(getCfg().DefaultCC, "+"); cc != "" {
+			p = "+" + cc + p[1:] // 0912... -> +98912...
+		}
+	} else if !strings.HasPrefix(p, "+") && len(p) > 10 {
+		p = "+" + p // 98912... -> +98912...
 	}
 	return p
 }

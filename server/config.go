@@ -29,6 +29,7 @@ type Config struct {
 	AutoBlockRejects  int    `json:"auto_block_rejects"`  // auto-block sender after N rejected requests (0 = off)
 	RegistrationOpen  bool   `json:"registration_open"`   // allow new sign-ups
 	DataDir           string `json:"data_dir"`            // /var/lib/callmeow
+	DefaultCC         string `json:"default_cc"`          // country code for numbers typed with a leading 0, e.g. "98"
 }
 
 var (
@@ -56,6 +57,7 @@ func defaultConfig() *Config {
 		AutoBlockRejects: 3,
 		RegistrationOpen: true,
 		DataDir:          "/var/lib/callmeow",
+		DefaultCC:        "98",
 	}
 }
 

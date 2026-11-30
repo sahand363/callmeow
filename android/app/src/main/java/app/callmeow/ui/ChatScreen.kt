@@ -1,0 +1,431 @@
+package app.callmeow.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.text.format.DateUtils
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Reply
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Done
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.callmeow.MeowApp
+import app.callmeow.R
+import app.callmeow.net.Msg
+import app.callmeow.net.Prefs
+import app.callmeow.net.Store
+import app.callmeow.net.User
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val friends by Store.friends.collectAsState()
+    val friend = friends.firstOrNull { it.user.id == peer }
+    val user = friend?.user ?: User(peer, "", "", "", false, 0)
+    val messages by Store.chat(peer).collectAsState()
+    val typingMap by Store.typing.collectAsState()
+    var text by remember { mutableStateOf("") }
+    var replyTo by remember { mutableStateOf<Msg?>(null) }
+    var editing by remember { mutableStateOf<Msg?>(null) }
+    var menu by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf<String?>(null) }
+    val list = rememberLazyListState()
+    val clock = remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    DisposableEffect(peer) {
+        Store.openChat = peer
+        onDispose { if (Store.openChat == peer) Store.openChat = 0 }
+    }
+    LaunchedEffect(peer) { runCatching { Store.loadChat(peer) } }
+    LaunchedEffect(messages.size) {
+        if (MeowApp.inForeground) Store.markRead(peer)
+        if (messages.isNotEmpty()) list.animateScrollToItem(0)
+    }
+    LaunchedEffect(typingMap) {
+        while ((typingMap[peer] ?: 0) > System.currentTimeMillis()) {
+            clock.longValue = System.currentTimeMillis()
+            delay(500)
+        }
+        clock.longValue = System.currentTimeMillis()
+    }
+    val isTyping = (typingMap[peer] ?: 0) > clock.longValue
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) } },
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CatAvatar(peer, 40.dp, online = user.online)
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text(user.display, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                when {
+                                    isTyping -> stringResource(R.string.typing)
+                                    user.online -> stringResource(R.string.online)
+                                    user.lastSeen > 0 -> stringResource(R.string.last_seen, DateUtils.getRelativeTimeSpanString(user.lastSeen).toString())
+                                    else -> ""
+                                },
+                                fontSize = 12.sp,
+                                color = if (isTyping || user.online) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
+                actions = {
+                    if (friend != null && !friend.blocked) {
+                        IconButton(onClick = { call(user, false) }) { Icon(Icons.Rounded.Call, stringResource(R.string.voice_call)) }
+                        IconButton(onClick = { call(user, true) }) { Icon(Icons.Rounded.Videocam, stringResource(R.string.video_call)) }
+                    }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, null) }
+                        DropdownMenu(menu, { menu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(if (friend?.blocked == true) R.string.unblock else R.string.block)) },
+                                onClick = { menu = false; confirm = if (friend?.blocked == true) "unblock" else "block" },
+                            )
+                            DropdownMenuItem(text = { Text(stringResource(R.string.clear_chat)) }, onClick = { menu = false; confirm = "clear" })
+                            DropdownMenuItem(text = { Text(stringResource(R.string.remove_friend)) }, onClick = { menu = false; confirm = "remove" })
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            )
+        },
+    ) { pad ->
+        Column(
+            Modifier
+                .padding(pad)
+                .fillMaxSize()
+                .imePadding(),
+        ) {
+            val reversed = messages.asReversed()
+            LazyColumn(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                state = list,
+                reverseLayout = true,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                items(reversed, key = { it.ref ?: it.id.toString() }) { m ->
+                    Bubble(
+                        m = m,
+                        quoted = if (m.replyTo != 0L) messages.firstOrNull { it.id == m.replyTo } else null,
+                        peerName = user.display,
+                        onReply = { replyTo = m; editing = null },
+                        onEdit = { editing = m; replyTo = null; text = m.body },
+                        onDelete = { Store.delete(m) },
+                        onCopy = { copy(ctx, m.body) },
+                    )
+                }
+            }
+
+            if (friend?.blocked == true) {
+                Banner(stringResource(R.string.you_blocked)) { scope.launch { runCatching { Store.block(peer, false) } } }
+                Spacer(Modifier.navigationBarsPadding())
+                return@Column
+            }
+
+            val bar = editing ?: replyTo
+            if (bar != null) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surfaceContainer)
+                        .padding(start = 14.dp, end = 4.dp, top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(if (editing != null) Icons.Rounded.Edit else Icons.AutoMirrored.Rounded.Reply, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(if (editing != null) R.string.editing else R.string.replying),
+                            color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(bar.body, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+                    }
+                    IconButton(onClick = {
+                        if (editing != null) text = ""
+                        editing = null
+                        replyTo = null
+                    }) { Icon(Icons.Rounded.Close, null) }
+                }
+            }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surfaceContainer)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                TextField(
+                    value = text,
+                    onValueChange = {
+                        text = it
+                        if (it.isNotEmpty()) Store.typing(peer)
+                    },
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text(stringResource(R.string.message_hint)) },
+                    maxLines = 5,
+                    shape = RoundedCornerShape(24.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        focusedContainerColor = MaterialTheme.colorScheme.background,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.background,
+                    ),
+                )
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier
+                        .padding(bottom = 4.dp)
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(if (text.isBlank()) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary)
+                        .combinedClickableCompat {
+                            val e = editing
+                            if (text.isBlank()) return@combinedClickableCompat
+                            if (e != null) Store.edit(e, text) else Store.sendText(peer, text, replyTo?.id ?: 0)
+                            text = ""
+                            editing = null
+                            replyTo = null
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(if (editing != null) Icons.Rounded.Done else Icons.AutoMirrored.Rounded.Send, stringResource(R.string.send), tint = Color.White)
+                }
+            }
+        }
+    }
+
+    confirm?.let { what ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = {
+                Text(
+                    stringResource(
+                        when (what) {
+                            "block" -> R.string.confirm_block
+                            "unblock" -> R.string.confirm_unblock
+                            "clear" -> R.string.confirm_clear
+                            else -> R.string.confirm_remove
+                        },
+                        user.display,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = null
+                    scope.launch {
+                        runCatching {
+                            when (what) {
+                                "block" -> Store.block(peer, true)
+                                "unblock" -> Store.block(peer, false)
+                                "clear" -> Store.clearChat(peer)
+                                "remove" -> {
+                                    Store.unfriend(peer)
+                                    back()
+                                }
+                            }
+                        }
+                    }
+                }) { Text(stringResource(R.string.yes)) }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+}
+
+private fun copy(ctx: Context, s: String) {
+    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    cm.setPrimaryClip(ClipData.newPlainText("message", s))
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+private fun Modifier.combinedClickableCompat(onClick: () -> Unit): Modifier = this.combinedClickable(onClick = onClick)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Bubble(
+    m: Msg,
+    quoted: Msg?,
+    peerName: String,
+    onReply: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    val mine = m.from == Prefs.myId
+    var open by remember { mutableStateOf(false) }
+    var askDelete by remember { mutableStateOf(false) }
+    val bg = if (mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
+    val fg = if (mine) Color.White else MaterialTheme.colorScheme.onSurface
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+        Box {
+            Column(
+                Modifier
+                    .widthIn(max = 300.dp)
+                    .clip(
+                        RoundedCornerShape(
+                            topStart = 18.dp, topEnd = 18.dp,
+                            bottomStart = if (mine) 18.dp else 4.dp,
+                            bottomEnd = if (mine) 4.dp else 18.dp,
+                        ),
+                    )
+                    .background(bg)
+                    .combinedClickable(onClick = { open = true }, onLongClick = { open = true })
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                if (quoted != null) {
+                    Row(
+                        Modifier
+                            .padding(bottom = 4.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(fg.copy(alpha = 0.12f))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Column {
+                            Text(
+                                if (quoted.from == Prefs.myId) stringResource(R.string.you) else peerName,
+                                color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(quoted.body, color = fg.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                Text(m.body, color = fg, fontSize = 16.sp)
+                Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                    if (m.editedAt > 0) Text(stringResource(R.string.edited) + " · ", color = fg.copy(alpha = 0.7f), fontSize = 11.sp)
+                    Text(
+                        DateUtils.formatDateTime(LocalContext.current, m.createdAt, DateUtils.FORMAT_SHOW_TIME),
+                        color = fg.copy(alpha = 0.7f), fontSize = 11.sp,
+                    )
+                    if (mine) {
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            when {
+                                m.failed -> Icons.Rounded.ErrorOutline
+                                m.pending -> Icons.Rounded.Schedule
+                                m.read -> Icons.Rounded.DoneAll
+                                else -> Icons.Rounded.Done
+                            },
+                            null,
+                            Modifier.size(14.dp),
+                            tint = if (m.read) Color.White else fg.copy(alpha = 0.7f),
+                        )
+                    }
+                }
+            }
+            DropdownMenu(open, { open = false }) {
+                if (!m.pending) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.reply)) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Reply, null) },
+                        onClick = { open = false; onReply() },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.copy)) },
+                    leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) },
+                    onClick = { open = false; onCopy() },
+                )
+                if (mine && !m.pending) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.edit)) },
+                        leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                        onClick = { open = false; onEdit() },
+                    )
+                }
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.delete_for_everyone), color = Berry) },
+                    leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = Berry) },
+                    onClick = { open = false; askDelete = true },
+                )
+            }
+        }
+    }
+    if (askDelete) {
+        AlertDialog(
+            onDismissRequest = { askDelete = false },
+            title = { Text(stringResource(R.string.delete_question)) },
+            text = { Text(stringResource(R.string.delete_explain)) },
+            confirmButton = { TextButton(onClick = { askDelete = false; onDelete() }) { Text(stringResource(R.string.delete), color = Berry) } },
+            dismissButton = { TextButton(onClick = { askDelete = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+}
