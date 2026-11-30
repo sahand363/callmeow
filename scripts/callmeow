@@ -1,0 +1,330 @@
+#!/usr/bin/env bash
+# CallMeow SSH menu — run `callmeow`
+set -uo pipefail
+
+ETC=/etc/callmeow
+CFG=$ETC/config.json
+DATA=/var/lib/callmeow
+BIN=/usr/local/bin/callmeow-server
+MENU=/usr/local/bin/callmeow
+CERTS=$ETC/certs
+STATE80=$DATA/port80.state
+REPO=$(cat "$ETC/repo" 2>/dev/null || echo "sahand363/callmeow")
+DL="https://github.com/${REPO}/releases/latest/download"
+ACME="$HOME/.acme.sh/acme.sh"
+
+O=$'\e[38;5;215m'; Y=$'\e[38;5;222m'; G=$'\e[38;5;114m'; R=$'\e[38;5;203m'; B=$'\e[38;5;111m'
+D=$'\e[2m'; W=$'\e[1m'; N=$'\e[0m'
+
+[[ $EUID -eq 0 ]] || { echo "Run as root."; exit 1; }
+
+cfg()    { jq -r ".$1 // empty" "$CFG" 2>/dev/null; }
+info()   { "$BIN" info 2>/dev/null | jq -r ".$1 // empty"; }
+pause()  { echo; read -rp "  ${D}Press Enter to continue…${N}" _; }
+ok()     { echo -e "  ${G}✓${N} $*"; }
+err()    { echo -e "  ${R}✗${N} $*"; }
+note()   { echo -e "  ${D}$*${N}"; }
+ask()    { local p="$1" d="${2:-}" v; read -rp "  ${Y}?${N} $p${d:+ ${D}[$d]${N}}: " v; echo "${v:-$d}"; }
+askpw()  { local v; read -rsp "  ${Y}?${N} $1: " v; echo >&2; echo "$v"; }
+yes()    { local v; read -rp "  ${Y}?${N} $1 ${D}[y/N]${N}: " v; [[ "$v" =~ ^[Yy]$ ]]; }
+svc()    { systemctl is-active --quiet "$1" && echo "${G}● running${N}" || echo "${R}● stopped${N}"; }
+
+# ---------------------------------------------------------------- header
+header() {
+  clear
+  local ver url user tls relay
+  ver=$("$BIN" version 2>/dev/null || echo "?")
+  url=$(info panel_url); user=$(cfg admin_user)
+  [[ -n "$(cfg cert_file)" ]] && tls="${G}SSL on${N}" || tls="${Y}no SSL${N}"
+  [[ "$(cfg relay_only)" == "true" ]] && relay="via server" || relay="direct allowed"
+  echo
+  echo -e "  ${O}  /\\_/\\  ${N}   ${W}CallMeow${N} ${D}v${ver}${N}"
+  echo -e "  ${O} ( ${W}o.o${N}${O} ) ${N}  ${D}self-hosted calls & chat${N}"
+  echo -e "  ${O}  > ^ <  ${N}"
+  echo -e "  ${D}──────────────────────────────────────────────────────────${N}"
+  echo -e "  ${D}Panel   ${N} ${B}${url}${N}"
+  echo -e "  ${D}Login   ${N} ${user}$( [[ -f $ETC/.initial_password ]] && echo "  ${D}/ initial password:${N} ${Y}$(cat $ETC/.initial_password)${N}" )"
+  echo -e "  ${D}Server  ${N} $(svc callmeow)   ${D}TURN${N} $(svc coturn)   $tls   ${D}calls:${N} $relay"
+  echo -e "  ${D}Menu    ${N} type ${O}callmeow${N} in SSH to open this menu"
+  echo -e "  ${D}──────────────────────────────────────────────────────────${N}"
+  echo
+}
+
+item() { printf "   ${O}%2s${N}  %s\n" "$1" "$2"; }
+
+# ---------------------------------------------------------------- actions
+set_admin() {
+  echo -e "  ${W}Panel login${N}\n"
+  local u p p2
+  u=$(ask "Username" "$(cfg admin_user)")
+  p=$(askpw "New password (min 6)")
+  p2=$(askpw "Repeat password")
+  [[ "$p" == "$p2" ]] || { err "Passwords don't match."; return; }
+  [[ ${#p} -ge 6 ]] || { err "Too short."; return; }
+  "$BIN" set-admin "$u" "$p" >/dev/null && rm -f "$ETC/.initial_password" && systemctl restart callmeow && ok "Saved. Sign in as ${W}$u${N}."
+}
+
+change_port() {
+  local old new
+  old=$(cfg listen | sed 's/.*://')
+  new=$(ask "Panel/app port" "$old")
+  [[ "$new" =~ ^[0-9]+$ && $new -ge 1 && $new -le 65535 ]] || { err "Invalid port."; return; }
+  if ss -ltnH "sport = :$new" | grep -q . && [[ "$new" != "$old" ]]; then err "Port $new is in use."; return; fi
+  "$BIN" set listen ":$new" >/dev/null
+  command -v ufw >/dev/null && ufw status | grep -q "Status: active" && ufw allow "$new"/tcp >/dev/null
+  systemctl restart callmeow && ok "Now on port $new."
+}
+
+change_panel_path() {
+  local p
+  p=$(ask "Secret panel path" "$(cfg panel_path)")
+  "$BIN" set panel_path "$p" >/dev/null && systemctl restart callmeow && ok "Panel: $(info panel_url)"
+}
+
+toggle_relay() {
+  if [[ "$(cfg relay_only)" == "true" ]]; then
+    "$BIN" set relay_only false >/dev/null; ok "Calls may now connect directly when possible."
+  else
+    "$BIN" set relay_only true >/dev/null; ok "All calls now go through this server."
+  fi
+  systemctl restart callmeow
+}
+
+# --- port 80: free it for ~1 minute for the SSL check, then put everything back
+port80_free() {
+  : > "$STATE80"
+  local pids unit cid
+  pids=$(ss -ltnpH "sport = :80" 2>/dev/null | grep -oP 'pid=\K[0-9]+' | sort -u)
+  for pid in $pids; do
+    if [[ "$(ps -o comm= -p "$pid")" == docker-proxy ]] && command -v docker >/dev/null; then
+      for cid in $(docker ps -q --filter publish=80); do docker stop "$cid" >/dev/null && echo "docker $cid" >> "$STATE80"; done
+      continue
+    fi
+    unit=$(ps -o unit= -p "$pid" 2>/dev/null | awk '{print $1}')
+    if [[ -n "$unit" && "$unit" == *.service ]]; then
+      grep -qx "unit $unit" "$STATE80" || { systemctl stop "$unit" && echo "unit $unit" >> "$STATE80"; }
+    else
+      echo "warn pid $pid ($(ps -o comm= -p "$pid")) on port 80 is not a service; not touching it" >&2
+    fi
+  done
+  if command -v ufw >/dev/null && ufw status | grep -q "Status: active" && ! ufw status | grep -qE '^80(/tcp)?\s+ALLOW'; then
+    ufw allow 80/tcp >/dev/null && echo "ufw 80" >> "$STATE80"
+  fi
+  # safety net: whatever happens, restore after 2 minutes
+  systemd-run --quiet --on-active=120 --unit=callmeow-port80-restore "$MENU" port80-restore 2>/dev/null || true
+}
+
+port80_restore() {
+  [[ -f "$STATE80" ]] || exit 0
+  while read -r kind val; do
+    case "$kind" in
+      unit)   systemctl start "$val" ;;
+      docker) docker start "$val" >/dev/null ;;
+      ufw)    ufw delete allow 80/tcp >/dev/null ;;
+    esac
+  done < "$STATE80"
+  rm -f "$STATE80"
+  systemctl stop callmeow-port80-restore.timer 2>/dev/null || true
+}
+
+write_turn_config() {
+  local secret port tls realm ip cert key
+  secret=$(cfg turn_secret); port=$(cfg turn_port); tls=$(cfg turn_tls_port)
+  realm=$(cfg domain); [[ -z "$realm" ]] && realm=callmeow
+  ip=$(cfg public_ip); cert=$(cfg cert_file); key=$(cfg key_file)
+  local priv
+  priv=$(hostname -I | awk '{print $1}')
+  {
+    echo "# generated by callmeow — edits are overwritten"
+    echo "listening-port=${port:-3478}"
+    [[ -n "$cert" && "${tls:-0}" != 0 ]] && { echo "tls-listening-port=$tls"; echo "cert=$cert"; echo "pkey=$key"; } || echo "no-tls"
+    echo "no-dtls"
+    [[ -n "$ip" && "$ip" != "$priv" ]] && echo "external-ip=$ip/$priv" || { [[ -n "$ip" ]] && echo "external-ip=$ip"; }
+    echo "min-port=49160"
+    echo "max-port=49999"
+    echo "use-auth-secret"
+    echo "static-auth-secret=$secret"
+    echo "realm=$realm"
+    echo "fingerprint"
+    echo "no-cli"
+    echo "no-multicast-peers"
+    echo "no-software-attribute"
+    echo "stale-nonce=600"
+    echo "user-quota=12"
+    echo "total-quota=1200"
+    for n in 0.0.0.0-0.255.255.255 10.0.0.0-10.255.255.255 100.64.0.0-100.127.255.255 127.0.0.0-127.255.255.255 \
+             169.254.0.0-169.254.255.255 172.16.0.0-172.31.255.255 192.168.0.0-192.168.255.255; do
+      echo "denied-peer-ip=$n"
+    done
+    echo "log-file=syslog"
+    echo "simple-log"
+  } > /etc/turnserver.conf
+  # coturn runs as turnserver user and must read the cert
+  [[ -n "$cert" ]] && chgrp -R turnserver "$CERTS" 2>/dev/null && chmod -R g+rX "$CERTS" 2>/dev/null
+  return 0
+}
+
+get_ssl() {
+  echo -e "  ${W}SSL certificate (Let's Encrypt)${N}\n"
+  note "Port 80 is freed for about a minute for the check, then everything returns as it was."
+  echo
+  local domain email ip dns
+  domain=$(ask "Domain (pointing to this server)" "$(cfg domain)")
+  [[ -n "$domain" ]] || return
+  ip=$(cfg public_ip)
+  dns=$(getent ahostsv4 "$domain" | awk 'NR==1{print $1}')
+  if [[ "$dns" != "$ip" ]]; then
+    err "$domain resolves to ${dns:-nothing}, this server is $ip."
+    note "If you use Cloudflare, set the record to DNS only (grey cloud)."
+    yes "Try anyway?" || return
+  fi
+  email=$(ask "Email for expiry notices (optional)" "")
+  if [[ ! -x "$ACME" ]]; then
+    echo; note "Installing acme.sh…"
+    curl -fsSL https://get.acme.sh | sh -s email="${email:-admin@$domain}" >/dev/null 2>&1 || { err "acme.sh install failed."; return; }
+  fi
+  "$ACME" --set-default-ca --server letsencrypt >/dev/null 2>&1
+  echo; note "Requesting certificate…"
+  if ! "$ACME" --issue --standalone -d "$domain" --httpport 80 --keylength ec-256 \
+        --pre-hook "$MENU port80-free" --post-hook "$MENU port80-restore" ; then
+    # exit 2 = cert already valid, not an error
+    [[ $? -eq 2 ]] || { err "Could not get a certificate. Check DNS and that port 80 is reachable."; port80_restore; return; }
+  fi
+  mkdir -p "$CERTS"
+  "$ACME" --install-cert -d "$domain" --ecc \
+    --fullchain-file "$CERTS/fullchain.pem" --key-file "$CERTS/key.pem" \
+    --reloadcmd "$MENU write-turn-config && systemctl restart coturn" >/dev/null 2>&1
+  "$BIN" set domain "$domain" >/dev/null
+  "$BIN" set cert_file "$CERTS/fullchain.pem" >/dev/null
+  "$BIN" set key_file "$CERTS/key.pem" >/dev/null
+  write_turn_config; systemctl restart coturn callmeow
+  ok "SSL active. Auto-renews every ~60 days the same way."
+  ok "Panel: ${B}$(info panel_url)${N}"
+}
+
+renew_ssl() {
+  local domain; domain=$(cfg domain)
+  [[ -n "$domain" && -x "$ACME" ]] || { err "No certificate yet."; return; }
+  "$ACME" --renew -d "$domain" --ecc --force && ok "Renewed."
+}
+
+status_logs() {
+  echo -e "  ${W}Status${N}\n"
+  echo -e "  callmeow  $(svc callmeow)"
+  echo -e "  coturn    $(svc coturn)"
+  local s; s=$(curl -sk --max-time 3 "$(info server_url)/api/app" | jq -r '.server_version' 2>/dev/null)
+  echo -e "  API       ${s:+${G}responding (v$s)${N}}${s:-${R}not responding${N}}"
+  echo -e "  Disk      $(df -h "$DATA" | awk 'NR==2{print $4" free"}')   DB $(du -h "$DATA/callmeow.db" 2>/dev/null | cut -f1)"
+  echo; echo -e "  ${W}Last log lines${N}"
+  journalctl -u callmeow -n 25 --no-pager 2>/dev/null | sed 's/^/  /'
+}
+
+backup() {
+  local f="$DATA/backups/callmeow-$(date +%Y%m%d-%H%M%S).tar.gz"
+  sqlite3 "$DATA/callmeow.db" ".backup '$DATA/backups/db.snapshot'" 2>/dev/null || cp "$DATA/callmeow.db" "$DATA/backups/db.snapshot"
+  tar -czf "$f" -C / "${ETC#/}" -C "$DATA/backups" db.snapshot 2>/dev/null && rm -f "$DATA/backups/db.snapshot"
+  ok "Backup: $f"
+  ls -1t "$DATA"/backups/*.tar.gz 2>/dev/null | tail -n +11 | xargs -r rm -f   # keep last 10
+}
+
+restore() {
+  local files=() i=1 sel tmp
+  mapfile -t files < <(ls -1t "$DATA"/backups/*.tar.gz 2>/dev/null)
+  [[ ${#files[@]} -gt 0 ]] || { err "No backups in $DATA/backups"; return; }
+  for f in "${files[@]}"; do item "$i" "$(basename "$f")"; ((i++)); done
+  sel=$(ask "Restore which" "1")
+  local f=${files[$((sel-1))]:-}; [[ -n "$f" ]] || return
+  yes "Replace current data with $(basename "$f")?" || return
+  tmp=$(mktemp -d); tar -xzf "$f" -C "$tmp"
+  systemctl stop callmeow
+  cp -a "$tmp/${ETC#/}/." "$ETC/"; cp "$tmp/db.snapshot" "$DATA/callmeow.db"; rm -f "$DATA"/callmeow.db-wal "$DATA"/callmeow.db-shm
+  rm -rf "$tmp"; write_turn_config; systemctl restart coturn callmeow
+  ok "Restored."
+}
+
+update() {
+  local cur latest tmp arch
+  cur=$("$BIN" version)
+  latest=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | jq -r '.tag_name' | sed 's/^v//')
+  [[ -n "$latest" && "$latest" != null ]] || { err "Couldn't reach GitHub."; return; }
+  echo -e "  Installed ${W}$cur${N}, latest ${W}$latest${N}"
+  if [[ "$cur" == "$latest" ]]; then yes "Already up to date. Reinstall anyway?" || return; fi
+  case "$(uname -m)" in x86_64|amd64) arch=amd64 ;; *) arch=arm64 ;; esac
+  tmp=$(mktemp -d)
+  curl -fsSL "$DL/callmeow-server-linux-$arch" -o "$tmp/server" && curl -fsSL "$DL/callmeow" -o "$tmp/menu" || { err "Download failed."; return; }
+  backup >/dev/null
+  install -m 755 "$tmp/server" "$BIN"
+  if curl -fsSL "$DL/callmeow.apk" -o "$tmp/app.apk" 2>/dev/null; then
+    install -m 644 "$tmp/app.apk" "$DATA/apk/callmeow.apk"
+    curl -fsSL "$DL/apk-version" -o "$DATA/apk/version" 2>/dev/null || true
+  fi
+  systemctl restart callmeow
+  install -m 755 "$tmp/menu" "$MENU"; rm -rf "$tmp"
+  ok "Updated to $("$BIN" version). Your data was backed up first."
+  pause; exec "$MENU"
+}
+
+uninstall() {
+  echo -e "  ${R}${W}Uninstall CallMeow${N}\n"
+  yes "Remove CallMeow from this server?" || return
+  local keep=0; yes "Keep a backup of users and messages in /root?" && keep=1
+  [[ $keep -eq 1 ]] && { backup >/dev/null; cp "$(ls -1t "$DATA"/backups/*.tar.gz | head -1)" /root/ && ok "Backup copied to /root"; }
+  systemctl disable --now callmeow >/dev/null 2>&1
+  rm -f /etc/systemd/system/callmeow.service; systemctl daemon-reload
+  if yes "Also remove the TURN server (coturn)?"; then
+    systemctl disable --now coturn >/dev/null 2>&1; apt-get remove -y -qq coturn >/dev/null 2>&1; rm -f /etc/turnserver.conf
+  fi
+  local d; d=$(cfg domain)
+  [[ -n "$d" && -x "$ACME" ]] && "$ACME" --remove -d "$d" --ecc >/dev/null 2>&1
+  rm -rf "$ETC" "$DATA" "$BIN"
+  ok "CallMeow removed. Bye! =^._.^= ∫"
+  rm -f "$MENU"; exit 0
+}
+
+# ---------------------------------------------------------------- hook / internal commands
+case "${1:-}" in
+  port80-free)       port80_free; exit 0 ;;
+  port80-restore)    port80_restore; exit 0 ;;
+  write-turn-config) write_turn_config; exit 0 ;;
+  backup)            backup; exit 0 ;;
+  update)            update; exit 0 ;;
+  version)           "$BIN" version; exit 0 ;;
+esac
+
+# ---------------------------------------------------------------- menu loop
+while true; do
+  header
+  item 1  "Panel username & password"
+  item 2  "Get SSL certificate"
+  item 3  "Renew SSL now"
+  item 4  "Change port"
+  item 5  "Change secret panel path"
+  item 6  "Calls: toggle via-server / direct"
+  echo
+  item 7  "Status & logs"
+  item 8  "Restart services"
+  item 9  "Backup now"
+  item 10 "Restore a backup"
+  echo
+  item 11 "Update CallMeow"
+  item 12 "Uninstall"
+  item 0  "Exit"
+  echo
+  read -rp "  ${O}›${N} " c
+  echo
+  case "$c" in
+    1) set_admin; pause ;;
+    2) get_ssl; pause ;;
+    3) renew_ssl; pause ;;
+    4) change_port; pause ;;
+    5) change_panel_path; pause ;;
+    6) toggle_relay; pause ;;
+    7) status_logs; pause ;;
+    8) write_turn_config; systemctl restart coturn callmeow && ok "Restarted."; pause ;;
+    9) backup; pause ;;
+    10) restore; pause ;;
+    11) update ;;
+    12) uninstall; pause ;;
+    0|q|"") clear; exit 0 ;;
+  esac
+done

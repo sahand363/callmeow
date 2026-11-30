@@ -1,0 +1,415 @@
+package main
+
+import (
+	"encoding/json"
+	"log"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/websocket"
+)
+
+// ---- hub: who is connected ----
+
+type client struct {
+	uid  int64
+	conn *websocket.Conn
+	out  chan []byte
+}
+
+type Hub struct {
+	mu      sync.RWMutex
+	clients map[int64]map[*client]bool
+	calls   map[int64]*activeCall // by call id
+}
+
+type activeCall struct {
+	ID     int64
+	Caller int64
+	Callee int64
+	Video  bool
+	timer  *time.Timer
+}
+
+var hub = &Hub{clients: map[int64]map[*client]bool{}, calls: map[int64]*activeCall{}}
+
+func (h *Hub) add(c *client) {
+	h.mu.Lock()
+	if h.clients[c.uid] == nil {
+		h.clients[c.uid] = map[*client]bool{}
+	}
+	first := len(h.clients[c.uid]) == 0
+	h.clients[c.uid][c] = true
+	h.mu.Unlock()
+	if first {
+		h.broadcastPresence(c.uid, true)
+	}
+}
+
+func (h *Hub) remove(c *client) {
+	h.mu.Lock()
+	delete(h.clients[c.uid], c)
+	last := len(h.clients[c.uid]) == 0
+	if last {
+		delete(h.clients, c.uid)
+	}
+	h.mu.Unlock()
+	if last {
+		_, _ = db.Exec(`UPDATE users SET last_seen=? WHERE id=?`, now(), c.uid)
+		h.broadcastPresence(c.uid, false)
+	}
+}
+
+func (h *Hub) isOnline(uid int64) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.clients[uid]) > 0
+}
+
+func (h *Hub) onlineCount() int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.clients)
+}
+
+func (h *Hub) activeCalls() int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return len(h.calls)
+}
+
+func (h *Hub) send(uid int64, v any) bool {
+	b, _ := json.Marshal(v)
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	sent := false
+	for c := range h.clients[uid] {
+		select {
+		case c.out <- b:
+			sent = true
+		default:
+		}
+	}
+	return sent
+}
+
+func (h *Hub) kick(uid int64) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients[uid] {
+		_ = c.conn.Close()
+	}
+}
+
+func (h *Hub) broadcastPresence(uid int64, online bool) {
+	rows, err := db.Query(`SELECT CASE WHEN a=? THEN b ELSE a END FROM friends WHERE a=? OR b=?`, uid, uid, uid)
+	if err != nil {
+		return
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		_ = rows.Scan(&id)
+		ids = append(ids, id)
+	}
+	rows.Close()
+	ev := map[string]any{"type": "presence", "user_id": uid, "online": online, "last_seen": now()}
+	for _, id := range ids {
+		h.send(id, ev)
+	}
+}
+
+// ---- connection ----
+
+var upgrader = websocket.Upgrader{
+	ReadBufferSize:  4096,
+	WriteBufferSize: 4096,
+	CheckOrigin:     func(r *http.Request) bool { return true }, // app clients, token-authenticated
+}
+
+const (
+	pongWait   = 70 * time.Second
+	pingPeriod = 25 * time.Second
+)
+
+func handleWS(w http.ResponseWriter, r *http.Request) {
+	u, err := userFromToken(bearer(r))
+	if err != nil {
+		http.Error(w, "unauthorized", 401)
+		return
+	}
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	c := &client{uid: u.ID, conn: conn, out: make(chan []byte, 256)}
+	hub.add(c)
+	go c.writer()
+	c.reader()
+}
+
+func (c *client) writer() {
+	t := time.NewTicker(pingPeriod)
+	defer func() { t.Stop(); _ = c.conn.Close() }()
+	for {
+		select {
+		case b, ok := <-c.out:
+			_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if !ok {
+				return
+			}
+			if c.conn.WriteMessage(websocket.TextMessage, b) != nil {
+				return
+			}
+		case <-t.C:
+			_ = c.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if c.conn.WriteMessage(websocket.PingMessage, nil) != nil {
+				return
+			}
+		}
+	}
+}
+
+func (c *client) reader() {
+	defer func() { hub.remove(c); close(c.out) }()
+	c.conn.SetReadLimit(256 << 10)
+	_ = c.conn.SetReadDeadline(time.Now().Add(pongWait))
+	c.conn.SetPongHandler(func(string) error { return c.conn.SetReadDeadline(time.Now().Add(pongWait)) })
+	// deliver anything that arrived while offline
+	go deliverPending(c.uid)
+	for {
+		_, data, err := c.conn.ReadMessage()
+		if err != nil {
+			return
+		}
+		_ = c.conn.SetReadDeadline(time.Now().Add(pongWait))
+		var ev map[string]any
+		if json.Unmarshal(data, &ev) != nil {
+			continue
+		}
+		c.handle(ev)
+	}
+}
+
+func (c *client) reply(v any) {
+	b, _ := json.Marshal(v)
+	select {
+	case c.out <- b:
+	default:
+	}
+}
+
+func num(v any) int64 {
+	f, _ := v.(float64)
+	return int64(f)
+}
+
+func str(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func canTalk(a, b int64) bool { return areFriends(a, b) && !eitherBlocked(a, b) }
+
+func (c *client) handle(ev map[string]any) {
+	typ := str(ev["type"])
+	switch typ {
+	case "ping":
+		c.reply(map[string]any{"type": "pong", "t": now()})
+
+	case "msg_send":
+		to := num(ev["to"])
+		body := strings.TrimSpace(str(ev["body"]))
+		if body == "" || len(body) > 8000 || !canTalk(c.uid, to) {
+			c.reply(map[string]any{"type": "error", "ref": ev["ref"], "error": "not_allowed"})
+			return
+		}
+		res, err := db.Exec(`INSERT INTO messages(from_id,to_id,body,reply_to,created_at) VALUES(?,?,?,?,?)`,
+			c.uid, to, body, num(ev["reply_to"]), now())
+		if err != nil {
+			return
+		}
+		id, _ := res.LastInsertId()
+		if hub.send(to, map[string]any{"type": "msg_new", "message": mustMsg(id)}) {
+			_, _ = db.Exec(`UPDATE messages SET delivered=1 WHERE id=?`, id)
+		}
+		// echo to all of the sender's devices, with the client's ref so it can swap the pending bubble
+		hub.send(c.uid, map[string]any{"type": "msg_new", "ref": ev["ref"], "message": mustMsg(id)})
+
+	case "msg_edit":
+		id := num(ev["id"])
+		body := strings.TrimSpace(str(ev["body"]))
+		m, err := getMessage(id)
+		if err != nil || m.From != c.uid || m.Deleted || body == "" || len(body) > 8000 {
+			return
+		}
+		_, _ = db.Exec(`UPDATE messages SET body=?, edited_at=? WHERE id=?`, body, now(), id)
+		out := map[string]any{"type": "msg_edited", "message": mustMsg(id)}
+		hub.send(m.To, out)
+		hub.send(c.uid, out)
+
+	case "msg_delete":
+		// Delete for everyone, like Telegram. Either side may delete any message in their chat.
+		id := num(ev["id"])
+		m, err := getMessage(id)
+		if err != nil || (m.From != c.uid && m.To != c.uid) {
+			return
+		}
+		_, _ = db.Exec(`UPDATE messages SET deleted=1, body='' WHERE id=?`, id)
+		out := map[string]any{"type": "msg_deleted", "id": id, "peer_a": m.From, "peer_b": m.To}
+		hub.send(m.From, out)
+		hub.send(m.To, out)
+
+	case "chat_clear":
+		peer := num(ev["with"])
+		_, _ = db.Exec(`UPDATE messages SET deleted=1, body='' WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?)`,
+			c.uid, peer, peer, c.uid)
+		out := map[string]any{"type": "chat_cleared", "peer_a": c.uid, "peer_b": peer}
+		hub.send(peer, out)
+		hub.send(c.uid, out)
+
+	case "msg_read":
+		peer := num(ev["with"])
+		upTo := num(ev["up_to"])
+		_, _ = db.Exec(`UPDATE messages SET read=1, delivered=1 WHERE from_id=? AND to_id=? AND id<=?`, peer, c.uid, upTo)
+		hub.send(peer, map[string]any{"type": "msg_read", "by": c.uid, "up_to": upTo})
+
+	case "typing":
+		to := num(ev["to"])
+		if canTalk(c.uid, to) {
+			hub.send(to, map[string]any{"type": "typing", "from": c.uid})
+		}
+
+	// ---- call signaling ----
+	case "call_invite":
+		to := num(ev["to"])
+		video, _ := ev["video"].(bool)
+		if !canTalk(c.uid, to) {
+			c.reply(map[string]any{"type": "call_failed", "ref": ev["ref"], "reason": "not_allowed"})
+			return
+		}
+		if hub.busy(to) {
+			c.reply(map[string]any{"type": "call_failed", "ref": ev["ref"], "reason": "busy"})
+			return
+		}
+		v := 0
+		if video {
+			v = 1
+		}
+		res, _ := db.Exec(`INSERT INTO calls(caller,callee,video,started_at) VALUES(?,?,?,?)`, c.uid, to, v, now())
+		id, _ := res.LastInsertId()
+		ac := &activeCall{ID: id, Caller: c.uid, Callee: to, Video: video}
+		ac.timer = time.AfterFunc(45*time.Second, func() { hub.endCall(id, "missed", 0) })
+		hub.mu.Lock()
+		hub.calls[id] = ac
+		hub.mu.Unlock()
+		caller, _ := loadUser(c.uid)
+		hub.send(to, map[string]any{"type": "call_incoming", "call_id": id, "from": caller, "video": video})
+		c.reply(map[string]any{"type": "call_ringing", "ref": ev["ref"], "call_id": id, "online": hub.isOnline(to)})
+
+	case "call_accept":
+		ac := hub.call(num(ev["call_id"]))
+		if ac == nil || ac.Callee != c.uid {
+			return
+		}
+		ac.timer.Stop()
+		_, _ = db.Exec(`UPDATE calls SET status='answered', answered_at=? WHERE id=?`, now(), ac.ID)
+		hub.send(ac.Caller, map[string]any{"type": "call_accepted", "call_id": ac.ID})
+		// tell the callee's other devices to stop ringing
+		hub.send(c.uid, map[string]any{"type": "call_taken", "call_id": ac.ID})
+
+	case "call_reject":
+		ac := hub.call(num(ev["call_id"]))
+		if ac != nil && ac.Callee == c.uid {
+			hub.endCall(ac.ID, "rejected", c.uid)
+		}
+
+	case "call_end":
+		ac := hub.call(num(ev["call_id"]))
+		if ac != nil && (ac.Caller == c.uid || ac.Callee == c.uid) {
+			status := "ended"
+			var answered int64
+			_ = db.QueryRow(`SELECT answered_at FROM calls WHERE id=?`, ac.ID).Scan(&answered)
+			if answered == 0 {
+				status = "missed"
+			}
+			hub.endCall(ac.ID, status, c.uid)
+		}
+
+	case "call_signal": // sdp offer/answer, ice candidates, renegotiation, camera toggles
+		ac := hub.call(num(ev["call_id"]))
+		if ac == nil || (ac.Caller != c.uid && ac.Callee != c.uid) {
+			return
+		}
+		peer := ac.Caller
+		if peer == c.uid {
+			peer = ac.Callee
+		}
+		hub.send(peer, map[string]any{"type": "call_signal", "call_id": ac.ID, "data": ev["data"]})
+	}
+}
+
+func mustMsg(id int64) *message {
+	m, _ := getMessage(id)
+	return m
+}
+
+func (h *Hub) call(id int64) *activeCall {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.calls[id]
+}
+
+func (h *Hub) busy(uid int64) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, c := range h.calls {
+		if c.Caller == uid || c.Callee == uid {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *Hub) endCall(id int64, status string, by int64) {
+	h.mu.Lock()
+	ac := h.calls[id]
+	delete(h.calls, id)
+	h.mu.Unlock()
+	if ac == nil {
+		return
+	}
+	ac.timer.Stop()
+	_, _ = db.Exec(`UPDATE calls SET status=?, ended_at=? WHERE id=?`, status, now(), id)
+	ev := map[string]any{"type": "call_ended", "call_id": id, "status": status, "by": by}
+	h.send(ac.Caller, ev)
+	h.send(ac.Callee, ev)
+}
+
+func deliverPending(uid int64) {
+	rows, err := db.Query(`SELECT id FROM messages WHERE to_id=? AND delivered=0 AND deleted=0`, uid)
+	if err != nil {
+		return
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		_ = rows.Scan(&id)
+		ids = append(ids, id)
+	}
+	rows.Close()
+	for _, id := range ids {
+		m := mustMsg(id)
+		if m == nil {
+			continue
+		}
+		hub.send(uid, map[string]any{"type": "msg_new", "message": m})
+		_, _ = db.Exec(`UPDATE messages SET delivered=1 WHERE id=?`, id)
+		hub.send(m.From, map[string]any{"type": "msg_delivered", "id": id})
+	}
+	if len(ids) > 0 {
+		log.Printf("delivered %d pending messages to %d", len(ids), uid)
+	}
+}

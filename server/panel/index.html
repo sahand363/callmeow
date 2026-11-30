@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CallMeow · Panel</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐱</text></svg>">
+<style>
+:root{--bg:#0f1115;--card:#171a21;--line:#252a34;--text:#e9ecf1;--mute:#8a93a3;--acc:#ff9f5a;--acc2:#ffcf9e;--bad:#ff6b6b;--ok:#4cd6a0;--r:14px}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,Segoe UI,Inter,Roboto,sans-serif}
+button,input,select{font:inherit}
+.wrap{max-width:1040px;margin:0 auto;padding:24px}
+.top{display:flex;align-items:center;gap:12px;margin-bottom:24px}
+.logo{width:40px;height:40px}
+.top h1{font-size:20px;margin:0;font-weight:650;letter-spacing:.2px}
+.top .v{color:var(--mute);font-size:13px}
+.sp{flex:1}
+.btn{background:var(--acc);color:#1a1006;border:0;border-radius:10px;padding:9px 16px;font-weight:600;cursor:pointer}
+.btn.g{background:transparent;color:var(--text);border:1px solid var(--line)}
+.btn.d{background:transparent;color:var(--bad);border:1px solid #4a2a2e}
+.btn.s{padding:5px 10px;font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:18px}
+.stat b{display:block;font-size:26px;font-weight:650}.stat span{color:var(--mute);font-size:13px}
+.tabs{display:flex;gap:6px;margin-bottom:14px}
+.tab{padding:8px 14px;border-radius:10px;cursor:pointer;color:var(--mute)}
+.tab.on{background:var(--card);color:var(--text);border:1px solid var(--line)}
+input[type=text],input[type=password],input[type=number],input[type=url]{background:#0c0e12;border:1px solid var(--line);color:var(--text);border-radius:10px;padding:10px 12px;width:100%}
+input:focus{outline:none;border-color:var(--acc)}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);font-size:14px}
+th{color:var(--mute);font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.6px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#3a404c;margin-right:6px}.dot.on{background:var(--ok)}
+.pill{font-size:11px;padding:2px 8px;border-radius:20px;background:#3a2326;color:var(--bad)}
+.acts{display:flex;gap:6px;flex-wrap:wrap}
+.login{max-width:360px;margin:12vh auto;text-align:center}
+.login .card{display:grid;gap:12px;text-align:left}
+.login img{width:96px;margin-bottom:8px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border:0}.row small{color:var(--mute);display:block}
+.sw{position:relative;width:44px;height:26px;flex:none}.sw input{display:none}
+.sw i{position:absolute;inset:0;background:#2b303b;border-radius:20px;cursor:pointer;transition:.2s}
+.sw i:after{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+.sw input:checked+i{background:var(--acc)}.sw input:checked+i:after{left:21px}
+.err{color:var(--bad);font-size:13px;min-height:18px}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#222733;padding:10px 18px;border-radius:12px;opacity:0;transition:.3s}
+.toast.on{opacity:1}
+.empty{text-align:center;color:var(--mute);padding:40px}
+.hide{display:none}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute"><symbol id="cat" viewBox="0 0 64 64"><path d="M12 8l10 12h20l10-12v26c0 12-9 22-20 22S12 46 12 34z" fill="none" stroke="#ff9f5a" stroke-width="3" stroke-linejoin="round"/><circle cx="24" cy="34" r="2.6" fill="#ff9f5a"/><circle cx="40" cy="34" r="2.6" fill="#ff9f5a"/><path d="M29 41l3 2 3-2" fill="none" stroke="#ff9f5a" stroke-width="2.4" stroke-linecap="round"/><path d="M6 38h12M6 44h12M46 38h12M46 44h12" stroke="#ff9f5a" stroke-width="2" stroke-linecap="round" opacity=".6"/></symbol></svg>
+
+<div id="login" class="login hide">
+  <svg class="logo" style="width:84px;height:84px"><use href="#cat"/></svg>
+  <h2 style="margin:6px 0 18px">CallMeow</h2>
+  <form class="card" onsubmit="return doLogin(event)">
+    <input id="lu" type="text" placeholder="Username" autocomplete="username">
+    <input id="lp" type="password" placeholder="Password" autocomplete="current-password">
+    <div class="err" id="lerr"></div>
+    <button class="btn">Sign in</button>
+  </form>
+</div>
+
+<div id="app" class="wrap hide">
+  <div class="top">
+    <svg class="logo"><use href="#cat"/></svg>
+    <div><h1>CallMeow</h1><div class="v" id="ver"></div></div>
+    <div class="sp"></div>
+    <button class="btn g s" onclick="logout()">Sign out</button>
+  </div>
+  <div class="stats" id="stats"></div>
+  <div class="tabs">
+    <div class="tab on" data-t="users">Users</div>
+    <div class="tab" data-t="blocks">Blocks</div>
+    <div class="tab" data-t="settings">Settings</div>
+    <div class="tab" data-t="app">App</div>
+  </div>
+
+  <div id="t-users" class="card">
+    <input id="q" type="text" placeholder="Search phone or name" oninput="loadUsers()" style="margin-bottom:10px">
+    <table><thead><tr><th>User</th><th>Phone</th><th>Friends</th><th>Joined</th><th></th></tr></thead><tbody id="users"></tbody></table>
+  </div>
+
+  <div id="t-blocks" class="card hide">
+    <table><thead><tr><th>Blocked by</th><th>Blocked</th><th>Type</th><th>Date</th><th></th></tr></thead><tbody id="blocks"></tbody></table>
+  </div>
+
+  <div id="t-settings" class="card hide">
+    <div class="row"><div>Relay all calls through this server<small>Best for a nearby low-ping server. Off allows direct device-to-device.</small></div><label class="sw"><input type="checkbox" id="s_relay"><i></i></label></div>
+    <div class="row"><div>Max video bitrate (kbps)<small>300 – 8000. Higher is sharper but uses more server bandwidth.</small></div><input type="number" id="s_kbps" style="width:110px"></div>
+    <div class="row"><div>Open registration<small>Let new phone numbers sign up from the app.</small></div><label class="sw"><input type="checkbox" id="s_reg"><i></i></label></div>
+    <div class="row"><div>Auto-block after rejected requests<small>Block someone after this many rejected friend requests. 0 = off.</small></div><input type="number" id="s_ab" style="width:110px"></div>
+    <div class="row"><div>SMS verification<small>Off by default. Needs an SMS gateway URL.</small></div><label class="sw"><input type="checkbox" id="s_sms"><i></i></label></div>
+    <div class="row"><div style="flex:1">SMS gateway URL<small>HTTP GET with {phone} and {code} placeholders.</small><input type="url" id="s_smsurl" placeholder="https://sms.example.com/send?to={phone}&text={code}" style="margin-top:8px"></div></div>
+    <div style="margin-top:14px"><button class="btn" onclick="saveSettings()">Save</button></div>
+  </div>
+
+  <div id="t-app" class="card hide">
+    <div class="row"><div>Server address for the app<small id="srvurl"></small></div><button class="btn g s" onclick="copy(SRV)">Copy</button></div>
+    <div class="row"><div>Android app<small id="apkv"></small></div><a class="btn s" href="/download/callmeow.apk">Download APK</a></div>
+    <div style="text-align:center;padding:18px"><img id="qr" alt="" style="background:#fff;padding:10px;border-radius:12px;max-width:220px"><div class="v" style="color:var(--mute);margin-top:8px">Scan to download</div></div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $=s=>document.querySelector(s);let SRV="";
+async function api(p,o={}){const r=await fetch('api/'+p,{credentials:'same-origin',headers:{'Content-Type':'application/json'},...o,body:o.body?JSON.stringify(o.body):undefined});
+ if(r.status==401){show('login');throw 0}const j=await r.json().catch(()=>({}));if(!r.ok)throw j.error||'error';return j}
+function show(id){$('#login').classList.toggle('hide',id!='login');$('#app').classList.toggle('hide',id!='app')}
+function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');setTimeout(()=>e.classList.remove('on'),1800)}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function d(ms){return ms?new Date(ms).toLocaleDateString():'—'}
+async function doLogin(e){e.preventDefault();$('#lerr').textContent='';
+ try{await api('login',{method:'POST',body:{user:$('#lu').value,password:$('#lp').value}});boot()}catch(x){$('#lerr').textContent=x=='too_many_attempts'?'Too many attempts. Try again in 15 minutes.':'Wrong username or password'}}
+async function logout(){await api('logout',{method:'POST'}).catch(()=>{});show('login')}
+async function loadStats(){const s=await api('stats');$('#ver').textContent='v'+s.version;
+ $('#stats').innerHTML=[['Users',s.users],['Online',s.online],['Active calls',s.active_calls],['Messages',s.messages],['Banned',s.banned]].map(([k,v])=>`<div class="card stat"><b>${v}</b><span>${k}</span></div>`).join('');
+ $('#apkv').textContent=s.apk_version?('Version '+s.apk_version):'No APK uploaded yet'}
+async function loadUsers(){const u=await api('users?q='+encodeURIComponent($('#q').value||''));
+ $('#users').innerHTML=u.length?u.map(x=>`<tr><td><span class="dot ${x.online?'on':''}"></span>${esc(x.name)||'<span style="color:var(--mute)">no name</span>'} ${x.banned?'<span class="pill">banned</span>':''}</td>
+ <td>${esc(x.phone)}</td><td>${x.friends}</td><td>${d(x.created_at)}</td><td><div class="acts">
+ <button class="btn g s" onclick="act(${x.id},'set_phone','New phone number','${esc(x.phone)}')">Phone</button>
+ <button class="btn g s" onclick="act(${x.id},'set_password','New password')">Password</button>
+ <button class="btn g s" onclick="act(${x.id},'${x.banned?'unban':'ban'}')">${x.banned?'Unban':'Ban'}</button>
+ <button class="btn d s" onclick="act(${x.id},'delete',null,null,'Delete this user and all their messages?')">Delete</button></div></td></tr>`).join(''):'<tr><td colspan=5 class="empty">No users yet 🐾</td></tr>'}
+async function act(id,action,ask,def,confirmText){let value='';if(ask){value=prompt(ask,def||'');if(value===null)return}
+ if(confirmText&&!confirm(confirmText))return;try{await api('user',{method:'POST',body:{id,action,value}});toast('Done');loadUsers();loadStats()}catch(e){toast(e)}}
+async function loadBlocks(body){const b=await api('blocks',body?{method:'POST',body}:{});
+ $('#blocks').innerHTML=b.length?b.map(x=>`<tr><td>${esc(x.blocker_phone)}</td><td>${esc(x.blocked_phone)}</td><td>${x.auto?'Auto':'Manual'}</td><td>${d(x.created_at)}</td><td><button class="btn g s" onclick="loadBlocks({blocker:${x.blocker},blocked:${x.blocked}})">Remove</button></td></tr>`).join(''):'<tr><td colspan=5 class="empty">No blocks</td></tr>'}
+async function loadSettings(){const s=await api('settings');SRV=s.server_url;$('#s_relay').checked=s.relay_only;$('#s_kbps').value=s.max_video_kbps;$('#s_reg').checked=s.registration_open;
+ $('#s_ab').value=s.auto_block_rejects;$('#s_sms').checked=s.sms_enabled;$('#s_smsurl').value=s.sms_provider_url||'';$('#srvurl').textContent=SRV;
+ $('#qr').src='https://api.qrserver.com/v1/create-qr-code/?size=220x220&data='+encodeURIComponent(location.origin+'/download/callmeow.apk')}
+async function saveSettings(){await api('settings',{method:'POST',body:{relay_only:$('#s_relay').checked,max_video_kbps:+$('#s_kbps').value,registration_open:$('#s_reg').checked,
+ auto_block_rejects:+$('#s_ab').value,sms_enabled:$('#s_sms').checked,sms_provider_url:$('#s_smsurl').value}});toast('Saved');loadSettings()}
+function copy(t){navigator.clipboard.writeText(t);toast('Copied')}
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x==t));
+ ['users','blocks','settings','app'].forEach(n=>$('#t-'+n).classList.toggle('hide',n!=t.dataset.t));if(t.dataset.t=='blocks')loadBlocks()});
+async function boot(){try{await loadStats();show('app');loadUsers();loadSettings();setInterval(loadStats,10000)}catch(e){}}
+boot();
+</script>
+</body>
+</html>
