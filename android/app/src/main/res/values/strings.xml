@@ -147,4 +147,24 @@
     <string name="data_usage_since">Since %1$s. Tap to reset.</string>
     <string name="data_reset_question">Reset the data usage counter?</string>
     <string name="reset">Reset</string>
+    <string name="ok">OK</string>
+    <string name="close">Close</string>
+    <string name="photo">Photo</string>
+    <string name="file">File</string>
+    <string name="attach">Attach</string>
+    <string name="attach_photo">Photo</string>
+    <string name="attach_file">File</string>
+    <string name="cancel_upload">Cancel upload</string>
+    <string name="file_expired">File expired</string>
+    <string name="download_failed">Couldn\'t download the file.</string>
+    <string name="no_app_to_open">No app on this phone can open this file.</string>
+    <string name="saved">Saved</string>
+    <string name="saved_to_downloads">Saved to Downloads/CallMeow</string>
+    <string name="save_failed">Couldn\'t save the file.</string>
+    <string name="err_upload_title">Couldn\'t send</string>
+    <string name="err_quota_title">Weekly limit reached</string>
+    <string name="err_file_too_large">%1$s is too big. Files can be up to %2$s each.</string>
+    <string name="err_quota">You\'ve used this week\'s upload limit. %1$s left, it resets on %2$s. Deleting photos or files you sent this week frees space.</string>
+    <string name="err_disk_full">The server is out of disk space. Ask whoever runs it to free some up.</string>
+    <string name="err_upload_failed">%1$s didn\'t upload. Check the connection and try again.</string>
 </resources>

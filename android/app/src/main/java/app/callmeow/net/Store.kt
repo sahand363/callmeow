@@ -82,6 +82,7 @@ object Store {
                 val me = Api.obj("/api/me")
                 invisible.value = me.optBoolean("invisible")
                 muteAllUntil.value = me.optLong("mute_all_until")
+                Files.limits.value = FileLimits.from(me.optJSONObject("files"))
             }
         }
     }
@@ -164,13 +165,70 @@ object Store {
         bumpFriend(peer, sticker, m.createdAt, unreadDelta = 0, kind = "sticker")
     }
 
+    /**
+     * Sends a photo (kind "image", shown as a picture) or any file. The server checks the size
+     * and the weekly quota too; we check first so a too-big file fails before using data.
+     */
+    fun sendFile(ctx: android.content.Context, peer: Long, uri: android.net.Uri, asPhoto: Boolean, replyTo: Long = 0) {
+        val p = Files.describe(ctx, uri)
+        val lim = Files.limits.value
+        if (lim.maxBytes > 0 && p.size > lim.maxBytes) {
+            Files.errors.tryEmit(Files.UploadError("file_too_large", p.name, maxBytes = lim.maxBytes))
+            return
+        }
+        if (lim.weekRemaining >= 0 && p.size > lim.weekRemaining) {
+            Files.errors.tryEmit(Files.UploadError("quota_exceeded", p.name, remaining = lim.weekRemaining, resetsAt = lim.resetsAt))
+            return
+        }
+        val kind = if (asPhoto && p.mime.startsWith("image/")) "image" else "file"
+        val ref = UUID.randomUUID().toString()
+        val m = Msg(
+            -System.nanoTime(), Prefs.myId, peer, p.name, replyTo, System.currentTimeMillis(), 0, false, false, ref,
+            kind = kind, file = FileInfo(0, p.name, p.mime, p.size), localUri = uri.toString(),
+        )
+        chat(peer).update { it + m }
+        bumpFriend(peer, p.name, m.createdAt, unreadDelta = 0, kind = kind)
+        scope.launch {
+            when (val r = Files.upload(ctx.applicationContext, peer, uri, p, kind, replyTo, ref)) {
+                is Files.UploadResult.Ok -> {
+                    insert(peer, r.message, ref)
+                    refreshLimits()
+                }
+                is Files.UploadResult.Rejected -> {
+                    chat(peer).update { l -> l.filterNot { it.ref == ref } }
+                    Files.errors.tryEmit(r.error)
+                    refreshLimits()
+                }
+                Files.UploadResult.Cancelled -> chat(peer).update { l -> l.filterNot { it.ref == ref } }
+                Files.UploadResult.Failed -> {
+                    chat(peer).update { l -> l.map { if (it.ref == ref) it.copy(failed = true) else it } }
+                    Files.errors.tryEmit(Files.UploadError("upload_failed", p.name))
+                }
+            }
+        }
+    }
+
+    private fun refreshLimits() {
+        scope.launch { runCatching { Files.limits.value = FileLimits.from(Api.obj("/api/me").optJSONObject("files")) } }
+    }
+
+    /** Puts a message from the server into its chat, replacing our pending bubble with the same ref. */
+    private fun insert(peer: Long, m: Msg, ref: String) {
+        chat(peer).update { l ->
+            val withoutPending = if (ref.isNotEmpty()) l.filterNot { it.ref == ref } else l
+            if (withoutPending.any { it.id == m.id }) withoutPending
+            else merge(withoutPending.filterNot { it.pending } + m, withoutPending.filter { it.pending })
+        }
+    }
+
     fun buzz(peer: Long) {
         if (!Socket.send(json("type" to "buzz", "to" to peer))) buzzFailed.tryEmit("offline")
     }
 
     private fun resendPending() {
         synchronized(chats) { chats.toMap() }.forEach { (peer, flow) ->
-            flow.value.filter { it.pending }.forEach { m ->
+            // photos and files go over HTTP, not the socket: only text and stickers are resent
+            flow.value.filter { it.pending && !it.isMedia && !it.failed }.forEach { m ->
                 Socket.send(json("type" to "msg_send", "to" to peer, "body" to m.body, "kind" to m.kind, "reply_to" to m.replyTo, "ref" to m.ref))
             }
         }
@@ -185,6 +243,7 @@ object Store {
     fun delete(m: Msg) {
         val peer = if (m.from == Prefs.myId) m.to else m.from
         if (m.pending) {
+            Files.cancel(m.ref)
             chat(peer).update { l -> l.filterNot { it.ref == m.ref } }
             return
         }
@@ -253,11 +312,7 @@ object Store {
                 val m = Msg.from(ev.getJSONObject("message"))
                 val peer = peerOf(m)
                 val ref = ev.optString("ref", "")
-                chat(peer).update { l ->
-                    val withoutPending = if (ref.isNotEmpty()) l.filterNot { it.ref == ref } else l
-                    if (withoutPending.any { it.id == m.id }) withoutPending
-                    else merge(withoutPending.filterNot { it.pending } + m, withoutPending.filter { it.pending })
-                }
+                insert(peer, m, ref)
                 val incoming = m.from == peer
                 val viewing = openChat == peer && MeowApp.inForeground
                 bumpFriend(peer, m.body, m.createdAt, if (incoming && !viewing) 1 else 0, m.kind)
@@ -282,6 +337,7 @@ object Store {
                 val a = ev.optLong("peer_a")
                 val b = ev.optLong("peer_b")
                 val peer = if (a == Prefs.myId) b else a
+                chat(peer).value.firstOrNull { it.id == id }?.file?.let { Files.forget(MeowApp.instance, it.id) }
                 chat(peer).update { l -> l.filterNot { it.id == id } }
                 refresh()
             }
@@ -289,6 +345,7 @@ object Store {
                 val a = ev.optLong("peer_a")
                 val b = ev.optLong("peer_b")
                 val peer = if (a == Prefs.myId) b else a
+                chat(peer).value.mapNotNull { it.file }.forEach { Files.forget(MeowApp.instance, it.id) }
                 chat(peer).update { l -> l.filter { it.pending } }
                 refresh()
             }

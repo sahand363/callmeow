@@ -83,6 +83,12 @@ import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.offset
 import androidx.compose.material.icons.rounded.EmojiEmotions
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import app.callmeow.net.Files
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -114,6 +120,25 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
     var panel by remember { mutableStateOf(false) }
     val keyboard = LocalSoftwareKeyboardController.current
     val shake = remember { Animatable(0f) }
+    var attachMenu by remember { mutableStateOf(false) }
+    var viewing by remember { mutableStateOf<Msg?>(null) }
+    var uploadError by remember { mutableStateOf<Files.UploadError?>(null) }
+    val save = rememberSaveAction()
+    // the system pickers (ACTION_GET_CONTENT): no Google Play services involved
+    val pickPhotos = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        uris.take(10).forEach { Store.sendFile(ctx, peer, it, asPhoto = true, replyTo = replyTo?.id ?: 0) }
+        if (uris.isNotEmpty()) replyTo = null
+    }
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
+        uris.take(10).forEach { Store.sendFile(ctx, peer, it, asPhoto = false, replyTo = replyTo?.id ?: 0) }
+        if (uris.isNotEmpty()) replyTo = null
+    }
+    LaunchedEffect(peer) {
+        Files.errors.collect { e ->
+            if (e.code == "upload_failed") Toast.makeText(ctx, ctx.getString(R.string.err_upload_failed, e.name), Toast.LENGTH_LONG).show()
+            else uploadError = e
+        }
+    }
 
     // a buzz from this friend shakes the whole chat, Yahoo style
     LaunchedEffect(peer) {
@@ -226,6 +251,8 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
                         onEdit = { editing = m; replyTo = null; text = m.body; panel = false },
                         onDelete = { Store.delete(m) },
                         onCopy = { copy(ctx, m.body) },
+                        onSave = save,
+                        onView = { viewing = it },
                     )
                 }
             }
@@ -287,6 +314,23 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                Box(Modifier.padding(bottom = 4.dp)) {
+                    IconButton(onClick = { attachMenu = true }) {
+                        Icon(Icons.Rounded.AttachFile, stringResource(R.string.attach), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    DropdownMenu(attachMenu, { attachMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.attach_photo)) },
+                            leadingIcon = { Icon(Icons.Rounded.Image, null) },
+                            onClick = { attachMenu = false; pickPhotos.launch("image/*") },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.attach_file)) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.InsertDriveFile, null) },
+                            onClick = { attachMenu = false; pickFiles.launch("*/*") },
+                        )
+                    }
+                }
                 TextField(
                     value = text,
                     onValueChange = {
@@ -339,6 +383,8 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
         }
     }
     androidx.activity.compose.BackHandler(enabled = panel) { panel = false }
+    viewing?.let { ImageViewer(it, onDismiss = { viewing = null }, onSave = save) }
+    uploadError?.let { UploadErrorDialog(it) { uploadError = null } }
 
     confirm?.let { what ->
         AlertDialog(
@@ -397,8 +443,15 @@ private fun Bubble(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onCopy: () -> Unit,
+    onSave: (Msg) -> Unit,
+    onView: (Msg) -> Unit,
 ) {
     val mine = m.from == Prefs.myId
+    if (m.isMedia) {
+        val q = quoted?.let { (if (it.from == Prefs.myId) stringResource(R.string.you) else peerName) + ": " + Notifier.preview(it.kind, it.body) }
+        MediaBubble(m, mine, q, onReply, onDelete, onSave, onView)
+        return
+    }
     var open by remember { mutableStateOf(false) }
     var askDelete by remember { mutableStateOf(false) }
     if (m.kind == "buzz") {
@@ -554,7 +607,7 @@ private fun Bubble(
 }
 
 @Composable
-private fun DeleteDialog(close: () -> Unit, onDelete: () -> Unit) {
+internal fun DeleteDialog(close: () -> Unit, onDelete: () -> Unit) {
     AlertDialog(
         onDismissRequest = close,
         title = { Text(stringResource(R.string.delete_question)) },

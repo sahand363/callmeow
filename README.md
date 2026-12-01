@@ -35,8 +35,17 @@ The menu sets the panel login, gets an SSL certificate (port 80 is freed for abo
 - First launch: server address (shown in the SSH menu), phone number, then a new password.
 - Friends by phone number with requests, block, auto-block after repeated rejections.
 - Chat with reply, edit and delete-for-everyone, read ticks and typing.
+- Photos and files (Telegram-like): up to 100 MB each, 200 GB per user per week, kept 60 days.
 - Voice and video calls (WebRTC) relayed through your own TURN server by default.
 - English and Persian (RTL).
+
+## Photos and files
+- Stored on the server under `<data_dir>/files/` (default `/var/lib/callmeow/files/`), streamed to disk.
+- Limits, changeable in the panel (Settings) or with `callmeow-server set max_file_mb|weekly_quota_gb|file_retention_days N`:
+  100 MB per file, 200 GB per user per week (ISO week, Monday 00:00 in the server's time zone; deleting a file frees its quota), files deleted after 60 days (the message stays as "file expired").
+- Delete for everyone deletes the file from disk too. The panel shows each user's storage and this week's usage.
+- Plan disk space: the server does not reserve any. If you put CallMeow behind nginx, set `client_max_body_size 100m;` (or your limit) and `proxy_request_buffering off;`.
+- Backups from the menu cover users and messages, not the files themselves.
 
 ## Release
 1. Add two repository secrets once (Settings > Secrets and variables > Actions): `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD`, so every APK is signed with the same key and updates install over the old one.

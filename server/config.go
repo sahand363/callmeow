@@ -7,30 +7,63 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 )
 
 // Config is stored as JSON at /etc/callmeow/config.json.
 type Config struct {
-	Listen           string `json:"listen"`             // e.g. ":8443"
-	Domain           string `json:"domain"`             // e.g. "call.example.com" (empty = use IP)
-	PublicIP         string `json:"public_ip"`          // detected at install
-	CertFile         string `json:"cert_file"`          // TLS cert (empty = plain HTTP)
-	KeyFile          string `json:"key_file"`           // TLS key
-	PanelPath        string `json:"panel_path"`         // secret panel path, e.g. "/panel-ab12cd"
-	AdminUser        string `json:"admin_user"`         //
-	AdminPassHash    string `json:"admin_pass_hash"`    // bcrypt
-	TurnSecret       string `json:"turn_secret"`        // shared with coturn (use-auth-secret)
-	TurnPort         int    `json:"turn_port"`          // 3478
-	TurnTLSPort      int    `json:"turn_tls_port"`      // 5349 (0 = off)
-	RelayOnly        bool   `json:"relay_only"`         // force all media through our TURN server
-	MaxVideoKbps     int    `json:"max_video_kbps"`     // quality ceiling sent to clients
-	ConfigRev        int    `json:"config_rev"`         // one-time migrations of old defaults
-	SMSEnabled       bool   `json:"sms_enabled"`        // phone verification by SMS (off by default)
-	SMSProviderURL   string `json:"sms_provider_url"`   // generic HTTP gateway, {phone} and {code} placeholders
-	AutoBlockRejects int    `json:"auto_block_rejects"` // auto-block sender after N rejected requests (0 = off)
-	RegistrationOpen bool   `json:"registration_open"`  // allow new sign-ups
-	DataDir          string `json:"data_dir"`           // /var/lib/callmeow
-	DefaultCC        string `json:"default_cc"`         // country code for numbers typed with a leading 0, e.g. "98"
+	Listen            string `json:"listen"`              // e.g. ":8443"
+	Domain            string `json:"domain"`              // e.g. "call.example.com" (empty = use IP)
+	PublicIP          string `json:"public_ip"`           // detected at install
+	CertFile          string `json:"cert_file"`           // TLS cert (empty = plain HTTP)
+	KeyFile           string `json:"key_file"`            // TLS key
+	PanelPath         string `json:"panel_path"`          // secret panel path, e.g. "/panel-ab12cd"
+	AdminUser         string `json:"admin_user"`          //
+	AdminPassHash     string `json:"admin_pass_hash"`     // bcrypt
+	TurnSecret        string `json:"turn_secret"`         // shared with coturn (use-auth-secret)
+	TurnPort          int    `json:"turn_port"`           // 3478
+	TurnTLSPort       int    `json:"turn_tls_port"`       // 5349 (0 = off)
+	RelayOnly         bool   `json:"relay_only"`          // force all media through our TURN server
+	MaxVideoKbps      int    `json:"max_video_kbps"`      // quality ceiling sent to clients
+	ConfigRev         int    `json:"config_rev"`          // one-time migrations of old defaults
+	SMSEnabled        bool   `json:"sms_enabled"`         // phone verification by SMS (off by default)
+	SMSProviderURL    string `json:"sms_provider_url"`    // generic HTTP gateway, {phone} and {code} placeholders
+	AutoBlockRejects  int    `json:"auto_block_rejects"`  // auto-block sender after N rejected requests (0 = off)
+	RegistrationOpen  bool   `json:"registration_open"`   // allow new sign-ups
+	DataDir           string `json:"data_dir"`            // /var/lib/callmeow
+	DefaultCC         string `json:"default_cc"`          // country code for numbers typed with a leading 0, e.g. "98"
+	MaxFileMB         int    `json:"max_file_mb"`         // largest photo/file one message may carry (MiB), default 100
+	WeeklyQuotaGB     int    `json:"weekly_quota_gb"`     // upload quota per user per ISO week (GiB), default 200
+	FileRetentionDays int    `json:"file_retention_days"` // uploaded files are deleted after this many days, default 60
+}
+
+const (
+	defaultMaxFileMB         = 100
+	defaultWeeklyQuotaGB     = 200
+	defaultFileRetentionDays = 60
+)
+
+// maxFileBytes, weeklyQuotaBytes and retention fall back to the defaults when unset or invalid.
+func (c Config) maxFileBytes() int64 {
+	if c.MaxFileMB <= 0 {
+		return defaultMaxFileMB << 20
+	}
+	return int64(c.MaxFileMB) << 20
+}
+
+func (c Config) weeklyQuotaBytes() int64 {
+	if c.WeeklyQuotaGB <= 0 {
+		return defaultWeeklyQuotaGB << 30
+	}
+	return int64(c.WeeklyQuotaGB) << 30
+}
+
+func (c Config) retention() time.Duration {
+	d := c.FileRetentionDays
+	if d <= 0 {
+		d = defaultFileRetentionDays
+	}
+	return time.Duration(d) * 24 * time.Hour
 }
 
 var (
@@ -47,19 +80,22 @@ func randHex(n int) string {
 
 func defaultConfig() *Config {
 	return &Config{
-		Listen:           ":8443",
-		PanelPath:        "/panel-" + randHex(4),
-		AdminUser:        "admin",
-		TurnSecret:       randHex(24),
-		TurnPort:         3478,
-		TurnTLSPort:      5349,
-		RelayOnly:        true,
-		MaxVideoKbps:     1200,
-		ConfigRev:        1,
-		AutoBlockRejects: 3,
-		RegistrationOpen: true,
-		DataDir:          "/var/lib/callmeow",
-		DefaultCC:        "98",
+		Listen:            ":8443",
+		PanelPath:         "/panel-" + randHex(4),
+		AdminUser:         "admin",
+		TurnSecret:        randHex(24),
+		TurnPort:          3478,
+		TurnTLSPort:       5349,
+		RelayOnly:         true,
+		MaxVideoKbps:      1200,
+		ConfigRev:         1,
+		AutoBlockRejects:  3,
+		RegistrationOpen:  true,
+		DataDir:           "/var/lib/callmeow",
+		DefaultCC:         "98",
+		MaxFileMB:         defaultMaxFileMB,
+		WeeklyQuotaGB:     defaultWeeklyQuotaGB,
+		FileRetentionDays: defaultFileRetentionDays,
 	}
 }
 

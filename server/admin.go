@@ -109,9 +109,12 @@ func handleAdminStats(w http.ResponseWriter, r *http.Request) {
 	_ = db.QueryRow(`SELECT COUNT(*) FROM users WHERE banned=1`).Scan(&banned)
 	_ = db.QueryRow(`SELECT COUNT(*) FROM messages`).Scan(&msgs)
 	_ = db.QueryRow(`SELECT COUNT(*) FROM calls`).Scan(&calls)
+	var files, fileBytes int64
+	_ = db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(size),0) FROM files`).Scan(&files, &fileBytes)
 	writeJSON(w, 200, map[string]any{
 		"version": Version, "users": users, "banned": banned, "online": hub.onlineCount(),
 		"active_calls": hub.activeCalls(), "messages": msgs, "calls": calls, "apk_version": apkVersion(),
+		"files": files, "file_bytes": fileBytes,
 	})
 }
 
@@ -119,8 +122,11 @@ func handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 	q := "%" + r.URL.Query().Get("q") + "%"
 	rows, err := db.Query(`SELECT u.id, u.phone, u.name, u.banned, u.created_at, u.last_seen,
 		(SELECT COUNT(*) FROM friends f WHERE f.a=u.id OR f.b=u.id),
-		(SELECT COUNT(*) FROM blocks b WHERE b.blocked=u.id AND b.auto=1)
-		FROM users u WHERE u.phone LIKE ? OR u.name LIKE ? ORDER BY u.id DESC LIMIT 500`, q, q)
+		(SELECT COUNT(*) FROM blocks b WHERE b.blocked=u.id AND b.auto=1),
+		(SELECT COALESCE(SUM(size),0) FROM files fl WHERE fl.owner_id=u.id),
+		(SELECT COALESCE(SUM(size),0) FROM files fl WHERE fl.owner_id=u.id AND fl.created_at>=?)
+		FROM users u WHERE u.phone LIKE ? OR u.name LIKE ? ORDER BY u.id DESC LIMIT 500`,
+		weekStart(time.Now()).UnixMilli(), q, q)
 	if err != nil {
 		fail(w, 500, "db")
 		return
@@ -136,12 +142,17 @@ func handleAdminUsers(w http.ResponseWriter, r *http.Request) {
 		Online     bool   `json:"online"`
 		Friends    int    `json:"friends"`
 		AutoBlocks int    `json:"auto_blocks"`
+		Storage    int64  `json:"storage_bytes"` // all of the user's files still on the server
+		WeekUsed   int64  `json:"week_bytes"`    // uploaded this ISO week (and not deleted)
+		WeekQuota  int64  `json:"week_quota"`
 	}
+	quota := getCfg().weeklyQuotaBytes()
 	out := []row{}
 	for rows.Next() {
 		var x row
 		var b int
-		_ = rows.Scan(&x.ID, &x.Phone, &x.Name, &b, &x.CreatedAt, &x.LastSeen, &x.Friends, &x.AutoBlocks)
+		_ = rows.Scan(&x.ID, &x.Phone, &x.Name, &b, &x.CreatedAt, &x.LastSeen, &x.Friends, &x.AutoBlocks, &x.Storage, &x.WeekUsed)
+		x.WeekQuota = quota
 		x.Banned = b == 1
 		x.Online = hub.isOnline(x.ID)
 		out = append(out, x)
@@ -168,6 +179,7 @@ func handleAdminUser(w http.ResponseWriter, r *http.Request) {
 	case "unban":
 		_, _ = db.Exec(`UPDATE users SET banned=0 WHERE id=?`, req.ID)
 	case "delete":
+		deleteUserFiles(req.ID)
 		_, _ = db.Exec(`DELETE FROM users WHERE id=?`, req.ID)
 		hub.kick(req.ID)
 	case "logout":
@@ -208,6 +220,9 @@ type adminSettings struct {
 	SMSProviderURL   *string `json:"sms_provider_url"`
 	AutoBlockRejects *int    `json:"auto_block_rejects"`
 	RegistrationOpen *bool   `json:"registration_open"`
+	MaxFileMB        *int    `json:"max_file_mb"`
+	WeeklyQuotaGB    *int    `json:"weekly_quota_gb"`
+	RetentionDays    *int    `json:"file_retention_days"`
 }
 
 func handleAdminSettings(w http.ResponseWriter, r *http.Request) {
@@ -236,6 +251,15 @@ func handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 			if s.RegistrationOpen != nil {
 				c.RegistrationOpen = *s.RegistrationOpen
 			}
+			if s.MaxFileMB != nil && *s.MaxFileMB >= 1 && *s.MaxFileMB <= 4096 {
+				c.MaxFileMB = *s.MaxFileMB
+			}
+			if s.WeeklyQuotaGB != nil && *s.WeeklyQuotaGB >= 1 && *s.WeeklyQuotaGB <= 100000 {
+				c.WeeklyQuotaGB = *s.WeeklyQuotaGB
+			}
+			if s.RetentionDays != nil && *s.RetentionDays >= 1 && *s.RetentionDays <= 3650 {
+				c.FileRetentionDays = *s.RetentionDays
+			}
 		})
 	}
 	c := getCfg()
@@ -243,6 +267,8 @@ func handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 		"relay_only": c.RelayOnly, "max_video_kbps": c.MaxVideoKbps, "sms_enabled": c.SMSEnabled,
 		"sms_provider_url": c.SMSProviderURL, "auto_block_rejects": c.AutoBlockRejects,
 		"registration_open": c.RegistrationOpen, "server_url": serverURL(),
+		"max_file_mb": c.maxFileBytes() >> 20, "weekly_quota_gb": c.weeklyQuotaBytes() >> 30,
+		"file_retention_days": int(c.retention() / (24 * time.Hour)),
 	})
 }
 

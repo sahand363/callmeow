@@ -18,8 +18,8 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// Version is set at build time: -ldflags "-X main.Version=0.1.0"
-var Version = "dev"
+// Version is set at build time (-ldflags "-X main.Version=0.4.0"); this is the fallback.
+var Version = "0.4.0"
 
 //go:embed panel
 var panelFS embed.FS
@@ -29,7 +29,8 @@ func usage() {
 usage:
   callmeow-server serve                 run the server
   callmeow-server set-admin USER PASS   set panel login
-  callmeow-server set KEY VALUE         set a config value (domain, public_ip, cert_file, key_file, listen, relay_only, turn_port, turn_tls_port)
+  callmeow-server set KEY VALUE         set a config value (domain, public_ip, cert_file, key_file, listen, relay_only, turn_port, turn_tls_port,
+                                        max_file_mb, weekly_quota_gb, file_retention_days)
   callmeow-server info                  print panel URL and status as JSON
   callmeow-server version`)
 }
@@ -87,6 +88,12 @@ func main() {
 				c.TurnTLSPort, _ = strconv.Atoi(v)
 			case "default_cc":
 				c.DefaultCC = strings.TrimPrefix(v, "+")
+			case "max_file_mb":
+				c.MaxFileMB, _ = strconv.Atoi(v)
+			case "weekly_quota_gb":
+				c.WeeklyQuotaGB, _ = strconv.Atoi(v)
+			case "file_retention_days":
+				c.FileRetentionDays, _ = strconv.Atoi(v)
 			case "panel_path":
 				c.PanelPath = "/" + strings.Trim(v, "/")
 			default:
@@ -176,10 +183,30 @@ func serve() {
 	if err := os.MkdirAll(filepath.Join(c.DataDir, "apk"), 0o755); err != nil {
 		log.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(c.DataDir, "files"), 0o750); err != nil {
+		log.Fatal(err)
+	}
 	if err := openDB(c.DataDir); err != nil {
 		log.Fatalf("db: %v", err)
 	}
+	go fileJanitor()
 
+	srv := &http.Server{
+		Addr:              c.Listen,
+		Handler:           securityHeaders(routes(c.PanelPath)),
+		ReadHeaderTimeout: 10 * time.Second,
+		// no ReadTimeout: a 100 MB upload on a slow phone link can take a while
+	}
+	log.Printf("CallMeow %s listening on %s (panel %s)", Version, c.Listen, c.PanelPath)
+	if c.CertFile != "" && c.KeyFile != "" {
+		cr := &certReloader{}
+		srv.TLSConfig = &tls.Config{GetCertificate: cr.get, MinVersion: tls.VersionTLS12}
+		log.Fatal(srv.ListenAndServeTLS("", ""))
+	}
+	log.Fatal(srv.ListenAndServe())
+}
+
+func routes(pp string) *http.ServeMux {
 	mux := http.NewServeMux()
 	// app API
 	mux.HandleFunc("POST /api/check", handleCheckPhone)
@@ -198,6 +225,8 @@ func serve() {
 	mux.HandleFunc("GET /api/messages", auth(handleMessages))
 	mux.HandleFunc("GET /api/ice", auth(handleICE))
 	mux.HandleFunc("GET /api/calls", auth(handleCallHistory))
+	mux.HandleFunc("POST /api/files", auth(handleUpload))
+	mux.HandleFunc("GET /api/files/{id}", auth(handleDownload))
 	mux.HandleFunc("GET /api/app", handleAppInfo)
 	mux.HandleFunc("/ws", handleWS)
 	mux.HandleFunc("GET /download/callmeow.apk", func(w http.ResponseWriter, r *http.Request) {
@@ -207,7 +236,6 @@ func serve() {
 	})
 
 	// admin API + panel (under the secret panel path only)
-	pp := c.PanelPath
 	mux.HandleFunc("POST "+pp+"/api/login", handleAdminLogin)
 	mux.HandleFunc("POST "+pp+"/api/logout", handleAdminLogout)
 	mux.HandleFunc("GET "+pp+"/api/stats", adminAuth(handleAdminStats))
@@ -224,18 +252,7 @@ func serve() {
 		fmt.Fprintln(w, "CallMeow server "+Version+" =^.^=")
 	})
 
-	srv := &http.Server{
-		Addr:              c.Listen,
-		Handler:           securityHeaders(mux),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	log.Printf("CallMeow %s listening on %s (panel %s)", Version, c.Listen, pp)
-	if c.CertFile != "" && c.KeyFile != "" {
-		cr := &certReloader{}
-		srv.TLSConfig = &tls.Config{GetCertificate: cr.get, MinVersion: tls.VersionTLS12}
-		log.Fatal(srv.ListenAndServeTLS("", ""))
-	}
-	log.Fatal(srv.ListenAndServe())
+	return mux
 }
 
 func securityHeaders(h http.Handler) http.Handler {

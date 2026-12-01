@@ -87,6 +87,8 @@ object Notifier {
     fun preview(kind: String, body: String): String = when (kind) {
         "sticker" -> "\uD83D\uDC31 " + ctx.getString(R.string.sticker)
         "buzz" -> "\u26A1 BUZZ!"
+        "image" -> "\uD83D\uDCF7 " + ctx.getString(R.string.photo)
+        "file" -> "\uD83D\uDCCE " + body
         else -> body
     }
 

@@ -144,4 +144,24 @@
     <string name="data_usage_since">از %1$s. برای صفر کردن بزن.</string>
     <string name="data_reset_question">شمارندهٔ مصرف اینترنت صفر بشه؟</string>
     <string name="reset">صفر کن</string>
+    <string name="ok">باشه</string>
+    <string name="close">بستن</string>
+    <string name="photo">عکس</string>
+    <string name="file">فایل</string>
+    <string name="attach">پیوست</string>
+    <string name="attach_photo">عکس</string>
+    <string name="attach_file">فایل</string>
+    <string name="cancel_upload">لغو آپلود</string>
+    <string name="file_expired">فایل منقضی شده</string>
+    <string name="download_failed">دانلود فایل نشد.</string>
+    <string name="no_app_to_open">هیچ برنامه‌ای روی این گوشی این فایل رو باز نمی‌کنه.</string>
+    <string name="saved">ذخیره شد</string>
+    <string name="saved_to_downloads">در Downloads/CallMeow ذخیره شد</string>
+    <string name="save_failed">ذخیرهٔ فایل نشد.</string>
+    <string name="err_upload_title">ارسال نشد</string>
+    <string name="err_quota_title">سهمیهٔ این هفته تموم شد</string>
+    <string name="err_file_too_large">%1$s خیلی بزرگه. هر فایل حداکثر %2$s می‌تونه باشه.</string>
+    <string name="err_quota">سهمیهٔ آپلود این هفته‌ات تموم شده. %1$s مونده و %2$s دوباره پر می‌شه. پاک کردن عکس‌ها یا فایل‌هایی که این هفته فرستادی جا آزاد می‌کنه.</string>
+    <string name="err_disk_full">فضای دیسک سرور پر شده. به کسی که سرور رو اداره می‌کنه بگو جا خالی کنه.</string>
+    <string name="err_upload_failed">%1$s آپلود نشد. اینترنت رو چک کن و دوباره امتحان کن.</string>
 </resources>

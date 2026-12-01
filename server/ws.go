@@ -317,24 +317,10 @@ func (c *client) handle(ev map[string]any) {
 		hub.send(c.uid, out)
 
 	case "msg_delete":
-		// Delete for everyone, like Telegram. Either side may delete any message in their chat.
-		id := num(ev["id"])
-		m, err := getMessage(id)
-		if err != nil || (m.From != c.uid && m.To != c.uid) {
-			return
-		}
-		_, _ = db.Exec(`UPDATE messages SET deleted=1, body='' WHERE id=?`, id)
-		out := map[string]any{"type": "msg_deleted", "id": id, "peer_a": m.From, "peer_b": m.To}
-		hub.send(m.From, out)
-		hub.send(m.To, out)
+		deleteMessage(c.uid, num(ev["id"]))
 
 	case "chat_clear":
-		peer := num(ev["with"])
-		_, _ = db.Exec(`UPDATE messages SET deleted=1, body='' WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?)`,
-			c.uid, peer, peer, c.uid)
-		out := map[string]any{"type": "chat_cleared", "peer_a": c.uid, "peer_b": peer}
-		hub.send(peer, out)
-		hub.send(c.uid, out)
+		clearChat(c.uid, num(ev["with"]))
 
 	case "msg_read":
 		peer := num(ev["with"])
@@ -456,6 +442,34 @@ func (c *client) handle(ev map[string]any) {
 		}
 		hub.send(peer, map[string]any{"type": "call_signal", "call_id": ac.ID, "data": ev["data"]})
 	}
+}
+
+// deleteMessage deletes for everyone, like Telegram: either side may delete any message in
+// their chat. A photo or file goes from disk too, which frees the sender's quota.
+func deleteMessage(uid, id int64) bool {
+	m, err := getMessage(id)
+	if err != nil || (m.From != uid && m.To != uid) {
+		return false
+	}
+	_, _ = db.Exec(`UPDATE messages SET deleted=1, body='' WHERE id=?`, id)
+	deleteFile(m.FileID)
+	out := map[string]any{"type": "msg_deleted", "id": id, "peer_a": m.From, "peer_b": m.To}
+	hub.send(m.From, out)
+	hub.send(m.To, out)
+	return true
+}
+
+func clearChat(uid, peer int64) {
+	fids := collectIDs(`SELECT file_id FROM messages WHERE ((from_id=? AND to_id=?) OR (from_id=? AND to_id=?)) AND file_id>0`,
+		uid, peer, peer, uid)
+	_, _ = db.Exec(`UPDATE messages SET deleted=1, body='' WHERE (from_id=? AND to_id=?) OR (from_id=? AND to_id=?)`,
+		uid, peer, peer, uid)
+	for _, id := range fids {
+		deleteFile(id)
+	}
+	out := map[string]any{"type": "chat_cleared", "peer_a": uid, "peer_b": peer}
+	hub.send(peer, out)
+	hub.send(uid, out)
 }
 
 var stickerID = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)

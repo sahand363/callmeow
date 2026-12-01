@@ -105,6 +105,27 @@ func migrate() error {
 	if err := addCol("messages", "kind", "TEXT NOT NULL DEFAULT 'text'"); err != nil {
 		return err
 	}
+	// 0.4.0: photos and files. file_id points at files.id; when the file is gone
+	// (expired or deleted) the message stays and shows "file expired".
+	if err := addCol("messages", "file_id", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS files (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  peer_id INTEGER NOT NULL DEFAULT 0,      -- the other person in the chat
+  message_id INTEGER NOT NULL DEFAULT 0,   -- messages.id once the message is written
+  name TEXT NOT NULL DEFAULT '',           -- original file name
+  mime TEXT NOT NULL DEFAULT 'application/octet-stream',
+  size INTEGER NOT NULL DEFAULT 0,         -- bytes
+  path TEXT NOT NULL,                      -- file name under <data_dir>/files/
+  created_at INTEGER NOT NULL              -- unix ms
+);
+CREATE INDEX IF NOT EXISTS files_owner ON files(owner_id, created_at);
+CREATE INDEX IF NOT EXISTS files_created ON files(created_at);
+CREATE INDEX IF NOT EXISTS files_message ON files(message_id)`); err != nil {
+		return err
+	}
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS mutes (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   peer_id INTEGER NOT NULL DEFAULT 0, -- 0 = everything

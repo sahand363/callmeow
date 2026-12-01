@@ -46,6 +46,8 @@ th{color:var(--mute);font-weight:500;font-size:12px;text-transform:uppercase;let
 .toast.on{opacity:1}
 .empty{text-align:center;color:var(--mute);padding:40px}
 .hide{display:none}
+.bar{height:4px;border-radius:4px;background:#2b303b;margin-top:4px;min-width:80px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
+.mono{font-variant-numeric:tabular-nums;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -79,7 +81,7 @@ th{color:var(--mute);font-weight:500;font-size:12px;text-transform:uppercase;let
 
   <div id="t-users" class="card">
     <input id="q" type="text" placeholder="Search phone or name" oninput="loadUsers()" style="margin-bottom:10px">
-    <table><thead><tr><th>User</th><th>Phone</th><th>Friends</th><th>Joined</th><th></th></tr></thead><tbody id="users"></tbody></table>
+    <table><thead><tr><th>User</th><th>Phone</th><th>Friends</th><th>Storage</th><th>This week</th><th>Joined</th><th></th></tr></thead><tbody id="users"></tbody></table>
   </div>
 
   <div id="t-blocks" class="card hide">
@@ -92,6 +94,9 @@ th{color:var(--mute);font-weight:500;font-size:12px;text-transform:uppercase;let
     <div class="row"><div>Open registration<small>Let new phone numbers sign up from the app.</small></div><label class="sw"><input type="checkbox" id="s_reg"><i></i></label></div>
     <div class="row"><div>Auto-block after rejected requests<small>Block someone after this many rejected friend requests. 0 = off.</small></div><input type="number" id="s_ab" style="width:110px"></div>
     <div class="row"><div>SMS verification<small>Off by default. Needs an SMS gateway URL.</small></div><label class="sw"><input type="checkbox" id="s_sms"><i></i></label></div>
+    <div class="row"><div>Max file size (MB)<small>Largest photo or file one message may carry. Default 100.</small></div><input type="number" id="s_maxmb" min="1" style="width:110px"></div>
+    <div class="row"><div>Weekly upload quota per user (GB)<small>Counted Monday 00:00 to Monday 00:00 (server time). Deleted files free their quota. Default 200.</small></div><input type="number" id="s_quota" min="1" style="width:110px"></div>
+    <div class="row"><div>Keep files for (days)<small>Older photos and files are deleted from disk; the message stays as “file expired”. Default 60.</small></div><input type="number" id="s_ret" min="1" style="width:110px"></div>
     <div class="row"><div style="flex:1">SMS gateway URL<small>HTTP GET with {phone} and {code} placeholders.</small><input type="url" id="s_smsurl" placeholder="https://sms.example.com/send?to={phone}&text={code}" style="margin-top:8px"></div></div>
     <div style="margin-top:14px"><button class="btn" onclick="saveSettings()">Save</button></div>
   </div>
@@ -111,29 +116,33 @@ async function api(p,o={}){const r=await fetch('api/'+p,{credentials:'same-origi
 function show(id){$('#login').classList.toggle('hide',id!='login');$('#app').classList.toggle('hide',id!='app')}
 function toast(t){const e=$('#toast');e.textContent=t;e.classList.add('on');setTimeout(()=>e.classList.remove('on'),1800)}
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function hb(n){n=+n||0;const u=['B','KB','MB','GB','TB'];let i=0;while(n>=1024&&i<u.length-1){n/=1024;i++}return (i?n.toFixed(n<10?2:1):n)+' '+u[i]}
 function d(ms){return ms?new Date(ms).toLocaleDateString():'—'}
 async function doLogin(e){e.preventDefault();$('#lerr').textContent='';
  try{await api('login',{method:'POST',body:{user:$('#lu').value,password:$('#lp').value}});boot()}catch(x){$('#lerr').textContent=x=='too_many_attempts'?'Too many attempts. Try again in 15 minutes.':'Wrong username or password'}}
 async function logout(){await api('logout',{method:'POST'}).catch(()=>{});show('login')}
 async function loadStats(){const s=await api('stats');$('#ver').textContent='v'+s.version;
- $('#stats').innerHTML=[['Users',s.users],['Online',s.online],['Active calls',s.active_calls],['Messages',s.messages],['Banned',s.banned]].map(([k,v])=>`<div class="card stat"><b>${v}</b><span>${k}</span></div>`).join('');
+ $('#stats').innerHTML=[['Users',s.users],['Online',s.online],['Active calls',s.active_calls],['Messages',s.messages],['File storage',hb(s.file_bytes)+'<span style="font-size:13px;color:var(--mute);font-weight:400"> · '+s.files+' files</span>'],['Banned',s.banned]].map(([k,v])=>`<div class="card stat"><b>${v}</b><span>${k}</span></div>`).join('');
  $('#apkv').textContent=s.apk_version?('Version '+s.apk_version):'No APK uploaded yet'}
 async function loadUsers(){const u=await api('users?q='+encodeURIComponent($('#q').value||''));
  $('#users').innerHTML=u.length?u.map(x=>`<tr><td><span class="dot ${x.online?'on':''}"></span>${esc(x.name)||'<span style="color:var(--mute)">no name</span>'} ${x.banned?'<span class="pill">banned</span>':''}</td>
- <td>${esc(x.phone)}</td><td>${x.friends}</td><td>${d(x.created_at)}</td><td><div class="acts">
+ <td>${esc(x.phone)}</td><td>${x.friends}</td><td class="mono">${hb(x.storage_bytes)}</td>
+ <td class="mono">${hb(x.week_bytes)} / ${hb(x.week_quota)}<div class="bar"><i style="width:${Math.min(100,x.week_quota?100*x.week_bytes/x.week_quota:0).toFixed(1)}%"></i></div></td><td>${d(x.created_at)}</td><td><div class="acts">
  <button class="btn g s" onclick="act(${x.id},'set_phone','New phone number','${esc(x.phone)}')">Phone</button>
  <button class="btn g s" onclick="act(${x.id},'set_password','New password')">Password</button>
  <button class="btn g s" onclick="act(${x.id},'${x.banned?'unban':'ban'}')">${x.banned?'Unban':'Ban'}</button>
- <button class="btn d s" onclick="act(${x.id},'delete',null,null,'Delete this user and all their messages?')">Delete</button></div></td></tr>`).join(''):'<tr><td colspan=5 class="empty">No users yet 🐾</td></tr>'}
+ <button class="btn d s" onclick="act(${x.id},'delete',null,null,'Delete this user and all their messages?')">Delete</button></div></td></tr>`).join(''):'<tr><td colspan=7 class="empty">No users yet 🐾</td></tr>'}
 async function act(id,action,ask,def,confirmText){let value='';if(ask){value=prompt(ask,def||'');if(value===null)return}
  if(confirmText&&!confirm(confirmText))return;try{await api('user',{method:'POST',body:{id,action,value}});toast('Done');loadUsers();loadStats()}catch(e){toast(e)}}
 async function loadBlocks(body){const b=await api('blocks',body?{method:'POST',body}:{});
  $('#blocks').innerHTML=b.length?b.map(x=>`<tr><td>${esc(x.blocker_phone)}</td><td>${esc(x.blocked_phone)}</td><td>${x.auto?'Auto':'Manual'}</td><td>${d(x.created_at)}</td><td><button class="btn g s" onclick="loadBlocks({blocker:${x.blocker},blocked:${x.blocked}})">Remove</button></td></tr>`).join(''):'<tr><td colspan=5 class="empty">No blocks</td></tr>'}
 async function loadSettings(){const s=await api('settings');SRV=s.server_url;$('#s_relay').checked=s.relay_only;$('#s_kbps').value=s.max_video_kbps;$('#s_reg').checked=s.registration_open;
- $('#s_ab').value=s.auto_block_rejects;$('#s_sms').checked=s.sms_enabled;$('#s_smsurl').value=s.sms_provider_url||'';$('#srvurl').textContent=SRV;
+ $('#s_ab').value=s.auto_block_rejects;$('#s_sms').checked=s.sms_enabled;$('#s_smsurl').value=s.sms_provider_url||'';
+ $('#s_maxmb').value=s.max_file_mb;$('#s_quota').value=s.weekly_quota_gb;$('#s_ret').value=s.file_retention_days;$('#srvurl').textContent=SRV;
  $('#qr').src='https://api.qrserver.com/v1/create-qr-code/?size=220x220&data='+encodeURIComponent(location.origin+'/download/callmeow.apk')}
 async function saveSettings(){await api('settings',{method:'POST',body:{relay_only:$('#s_relay').checked,max_video_kbps:+$('#s_kbps').value,registration_open:$('#s_reg').checked,
- auto_block_rejects:+$('#s_ab').value,sms_enabled:$('#s_sms').checked,sms_provider_url:$('#s_smsurl').value}});toast('Saved');loadSettings()}
+ auto_block_rejects:+$('#s_ab').value,sms_enabled:$('#s_sms').checked,sms_provider_url:$('#s_smsurl').value,
+ max_file_mb:+$('#s_maxmb').value,weekly_quota_gb:+$('#s_quota').value,file_retention_days:+$('#s_ret').value}});toast('Saved');loadSettings()}
 function copy(t){navigator.clipboard.writeText(t);toast('Copied')}
 document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x==t));
  ['users','blocks','settings','app'].forEach(n=>$('#t-'+n).classList.toggle('hide',n!=t.dataset.t));if(t.dataset.t=='blocks')loadBlocks()});

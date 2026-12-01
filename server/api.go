@@ -287,6 +287,7 @@ func handleMe(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 		"id": me.ID, "phone": me.Phone, "name": me.Name, "avatar": me.Avatar,
 		"online": hub.isOnline(u.ID), "last_seen": me.LastSeen,
 		"invisible": isInvisible(u.ID), "mute_all_until": mutedUntil(u.ID, 0),
+		"files": fileLimits(u.ID),
 	})
 }
 
@@ -502,23 +503,25 @@ func handleUnfriend(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 // ---- messages ----
 
 type message struct {
-	ID        int64  `json:"id"`
-	From      int64  `json:"from"`
-	To        int64  `json:"to"`
-	Body      string `json:"body"`
-	ReplyTo   int64  `json:"reply_to"`
-	CreatedAt int64  `json:"created_at"`
-	EditedAt  int64  `json:"edited_at"`
-	Deleted   bool   `json:"deleted"`
-	Delivered bool   `json:"delivered"`
-	Read      bool   `json:"read"`
-	Kind      string `json:"kind"` // text | sticker | buzz
+	ID        int64     `json:"id"`
+	From      int64     `json:"from"`
+	To        int64     `json:"to"`
+	Body      string    `json:"body"`
+	ReplyTo   int64     `json:"reply_to"`
+	CreatedAt int64     `json:"created_at"`
+	EditedAt  int64     `json:"edited_at"`
+	Deleted   bool      `json:"deleted"`
+	Delivered bool      `json:"delivered"`
+	Read      bool      `json:"read"`
+	Kind      string    `json:"kind"` // text | sticker | buzz | image | file
+	FileID    int64     `json:"-"`
+	File      *fileView `json:"file,omitempty"` // image and file messages; body is the file name
 }
 
 func scanMessage(s interface{ Scan(...any) error }) (*message, error) {
 	m := &message{}
 	var del, dlv, rd int
-	err := s.Scan(&m.ID, &m.From, &m.To, &m.Body, &m.ReplyTo, &m.CreatedAt, &m.EditedAt, &del, &dlv, &rd, &m.Kind)
+	err := s.Scan(&m.ID, &m.From, &m.To, &m.Body, &m.ReplyTo, &m.CreatedAt, &m.EditedAt, &del, &dlv, &rd, &m.Kind, &m.FileID)
 	m.Deleted, m.Delivered, m.Read = del == 1, dlv == 1, rd == 1
 	if m.Deleted {
 		m.Body = ""
@@ -526,10 +529,14 @@ func scanMessage(s interface{ Scan(...any) error }) (*message, error) {
 	return m, err
 }
 
-const msgCols = `id, from_id, to_id, body, reply_to, created_at, edited_at, deleted, delivered, read, kind`
+const msgCols = `id, from_id, to_id, body, reply_to, created_at, edited_at, deleted, delivered, read, kind, file_id`
 
 func getMessage(id int64) (*message, error) {
-	return scanMessage(db.QueryRow(`SELECT `+msgCols+` FROM messages WHERE id=?`, id))
+	m, err := scanMessage(db.QueryRow(`SELECT `+msgCols+` FROM messages WHERE id=?`, id))
+	if err == nil {
+		attachFiles(m)
+	}
+	return m, err
 }
 
 // GET /api/messages?with=ID&before=MSGID&limit=50
@@ -552,13 +559,14 @@ func handleMessages(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 		fail(w, 500, "db")
 		return
 	}
-	defer rows.Close()
 	out := []*message{}
 	for rows.Next() {
 		if m, err := scanMessage(rows); err == nil {
 			out = append(out, m)
 		}
 	}
+	rows.Close() // single-connection pool: close before looking up files
+	attachFiles(out...)
 	writeJSON(w, 200, out)
 }
 

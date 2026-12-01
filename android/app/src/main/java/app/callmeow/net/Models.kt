@@ -60,10 +60,13 @@ data class Msg(
     val read: Boolean,
     val ref: String? = null,
     val failed: Boolean = false,
-    val kind: String = "text", // text | sticker | buzz
+    val kind: String = "text", // text | sticker | buzz | image | file
+    val file: FileInfo? = null, // image and file messages; body is the file name
+    val localUri: String? = null, // our own photo/file while it uploads
 ) {
     val pending: Boolean get() = id < 0
     val isText: Boolean get() = kind == "text"
+    val isMedia: Boolean get() = kind == "image" || kind == "file"
 
     companion object {
         fun from(o: JSONObject) = Msg(
@@ -77,6 +80,28 @@ data class Msg(
             delivered = o.optBoolean("delivered"),
             read = o.optBoolean("read"),
             kind = o.optString("kind", "text").ifBlank { "text" },
+            file = o.optJSONObject("file")?.let { FileInfo.from(it) },
+        )
+    }
+}
+
+/** A photo or file kept on the server. expired = deleted after the retention period. */
+data class FileInfo(val id: Long, val name: String, val mime: String, val size: Long, val expired: Boolean = false) {
+    val isImage: Boolean get() = mime.startsWith("image/")
+
+    companion object {
+        fun from(o: JSONObject) = FileInfo(
+            o.optLong("id"), o.optString("name"), o.optString("mime", "application/octet-stream"),
+            o.optLong("size"), o.optBoolean("expired"),
+        )
+    }
+}
+
+/** The server's upload limits for this user, from /api/me (0 = not known yet). */
+data class FileLimits(val maxBytes: Long = 0, val weekQuota: Long = 0, val weekRemaining: Long = -1, val resetsAt: Long = 0) {
+    companion object {
+        fun from(o: JSONObject?) = if (o == null) FileLimits() else FileLimits(
+            o.optLong("max_bytes"), o.optLong("week_quota"), o.optLong("week_remaining", -1), o.optLong("resets_at"),
         )
     }
 }

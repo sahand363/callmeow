@@ -40,18 +40,29 @@ import androidx.compose.ui.unit.sp
 import app.callmeow.R
 import app.callmeow.net.Prefs
 
-/** The cat stickers bundled in assets/stickers (cat_01.webp …). */
+/** The neko stickers bundled in assets/stickers (neko_01.webp …). */
 object Stickers {
     private var names: List<String>? = null
     private val cache = HashMap<String, ImageBitmap>()
+    private val oldCat = Regex("^cat_(\\d{1,3})$")
 
     fun all(c: Context): List<String> = names ?: (c.assets.list("stickers") ?: emptyArray())
         .filter { it.endsWith(".webp") }.map { it.removeSuffix(".webp") }.sorted().also { names = it }
 
+    /**
+     * 0.3 sent cat_01 … cat_37, which are no longer bundled: old messages (and stickers from
+     * friends still on 0.3) show a neko sticker instead, cat_NN -> neko_((NN-1) % 30 + 1).
+     */
+    fun resolve(id: String): String {
+        val n = oldCat.find(id)?.groupValues?.get(1)?.toIntOrNull() ?: return id
+        return "neko_%02d".format(java.util.Locale.ROOT, (n - 1).mod(30) + 1)
+    }
+
     fun bitmap(c: Context, id: String): ImageBitmap? = synchronized(cache) {
-        cache[id] ?: runCatching {
-            c.assets.open("stickers/$id.webp").use { BitmapFactory.decodeStream(it) }.asImageBitmap()
-        }.getOrNull()?.also { cache[id] = it }
+        val real = resolve(id)
+        cache[real] ?: runCatching {
+            c.assets.open("stickers/$real.webp").use { BitmapFactory.decodeStream(it) }.asImageBitmap()
+        }.getOrNull()?.also { cache[real] = it }
     }
 }
 
@@ -74,13 +85,16 @@ private val EMOJI = (
         "⚽ 🏀 🎮 🎧 🎵 🎶 📱 💻 📷 🎬 📚 ✏️ 💡 ⏰ 🏠 🚗 ✈️ 🚀 🌍 💰 ✅ ❌ ❓ ❗ 💤 🆗 🆒 🔔 🔕 🇮🇷"
     ).split(" ").filter { it.isNotBlank() }
 
-/** Emoji and cat stickers, shown in place of the keyboard. */
+/** Emoji and neko stickers, shown in place of the keyboard. */
 @Composable
 fun EmojiStickerPanel(onEmoji: (String) -> Unit, onSticker: (String) -> Unit, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     var recentEmoji by remember { mutableStateOf(Prefs.recentEmoji.split(" ").filter { it.isNotBlank() }) }
-    var recentStickers by remember { mutableStateOf(Prefs.recentStickers.split(" ").filter { it.isNotBlank() }) }
+    var recentStickers by remember {
+        // recents from 0.3 may hold cat_NN ids: show (and send) their neko replacement
+        mutableStateOf(Prefs.recentStickers.split(" ").filter { it.isNotBlank() }.map { Stickers.resolve(it) }.distinct())
+    }
     Column(modifier.fillMaxWidth().height(300.dp).background(MaterialTheme.colorScheme.surfaceContainer)) {
         TabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
             Tab(tab == 0, { tab = 0 }, text = { Text(stringResource(R.string.emoji)) })
@@ -117,7 +131,8 @@ private fun pickEmoji(e: String, send: (String) -> Unit, update: (List<String>) 
 }
 
 private fun pickSticker(s: String, send: (String) -> Unit, update: (List<String>) -> Unit) {
-    val l = (listOf(s) + Prefs.recentStickers.split(" ").filter { it.isNotBlank() && it != s }).take(8)
+    val l = (listOf(s) + Prefs.recentStickers.split(" ").filter { it.isNotBlank() }.map { Stickers.resolve(it) }.filter { it != s })
+        .distinct().take(8)
     Prefs.recentStickers = l.joinToString(" ")
     update(l)
     send(s)
