@@ -29,6 +29,30 @@ object Prefs {
         get() = sp.getBoolean("asked_battery", false)
         set(v) = sp.edit().putBoolean("asked_battery", v).apply()
 
+    var recentEmoji: String
+        get() = sp.getString("recent_emoji", "") ?: ""
+        set(v) = sp.edit().putString("recent_emoji", v).apply()
+    var recentStickers: String
+        get() = sp.getString("recent_stickers", "") ?: ""
+        set(v) = sp.edit().putString("recent_stickers", v).apply()
+
+    // data usage counters (see DataUsage)
+    var usageRx: Long
+        get() = sp.getLong("usage_rx", 0)
+        set(v) = sp.edit().putLong("usage_rx", v).apply()
+    var usageTx: Long
+        get() = sp.getLong("usage_tx", 0)
+        set(v) = sp.edit().putLong("usage_tx", v).apply()
+    var usageLastRx: Long
+        get() = sp.getLong("usage_last_rx", -1)
+        set(v) = sp.edit().putLong("usage_last_rx", v).apply()
+    var usageLastTx: Long
+        get() = sp.getLong("usage_last_tx", -1)
+        set(v) = sp.edit().putLong("usage_last_tx", v).apply()
+    var usageSince: Long
+        get() = sp.getLong("usage_since", 0)
+        set(v) = sp.edit().putLong("usage_since", v).apply()
+
     val loggedIn: Boolean get() = token.isNotEmpty() && server.isNotEmpty()
 
     fun logout() {

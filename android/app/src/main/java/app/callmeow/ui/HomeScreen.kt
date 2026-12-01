@@ -75,6 +75,14 @@ import app.callmeow.net.Prefs
 import app.callmeow.net.Socket
 import app.callmeow.net.Store
 import app.callmeow.net.User
+import app.callmeow.net.Notifier
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -92,6 +100,10 @@ fun HomeScreen(
     var tab by remember { mutableIntStateOf(0) }
     var adding by remember { mutableStateOf(false) }
     var update by remember { mutableStateOf("") }
+    val muteAll by Store.muteAllUntil.collectAsState()
+    var muteDialog by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val mutedNow = muteAll > System.currentTimeMillis()
 
     LaunchedEffect(Unit) {
         Store.refresh()
@@ -113,6 +125,15 @@ fun HomeScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = {
+                        if (mutedNow) scope.launch { runCatching { Store.mute(0, 0) } } else muteDialog = true
+                    }) {
+                        Icon(
+                            if (mutedNow) Icons.Rounded.NotificationsOff else Icons.Rounded.Notifications,
+                            stringResource(if (mutedNow) R.string.unmute else R.string.mute_all),
+                            tint = if (mutedNow) Berry else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                     IconButton(onClick = openRequests) {
                         BadgedBox(badge = { if (requests.isNotEmpty()) Badge { Text(requests.size.toString()) } }) {
                             Icon(Icons.Rounded.People, stringResource(R.string.requests))
@@ -137,6 +158,12 @@ fun HomeScreen(
     ) { pad ->
         Column(Modifier.padding(pad)) {
             if (!connected) Banner(stringResource(R.string.connecting_server))
+            if (mutedNow) {
+                Banner(
+                    if (muteAll >= (1L shl 61)) stringResource(R.string.mute_all_forever)
+                    else stringResource(R.string.mute_all_until, shortTime(muteAll)),
+                ) { scope.launch { runCatching { Store.mute(0, 0) } } }
+            }
             if (update.isNotEmpty()) {
                 Banner(stringResource(R.string.update_available)) { activity.openUrl(Api.base() + update) }
             }
@@ -152,6 +179,44 @@ fun HomeScreen(
     }
 
     if (adding) AddFriendDialog { adding = false }
+    if (muteDialog) {
+        MuteDialog(stringResource(R.string.mute_all), { muteDialog = false }) { until ->
+            scope.launch { runCatching { Store.mute(0, until) } }
+        }
+    }
+}
+
+/** Pick how long to mute: 1 hour, 8 hours, or until turned back on (-1). */
+@Composable
+fun MuteDialog(title: String, close: () -> Unit, pick: (Long) -> Unit) {
+    AlertDialog(
+        onDismissRequest = close,
+        icon = { Icon(Icons.Rounded.NotificationsOff, null, tint = MaterialTheme.colorScheme.primary) },
+        title = { Text(title) },
+        text = {
+            Column {
+                Text(stringResource(R.string.mute_explain), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                Spacer(Modifier.height(8.dp))
+                listOf(
+                    R.string.mute_1h to System.currentTimeMillis() + 3_600_000L,
+                    R.string.mute_8h to System.currentTimeMillis() + 8 * 3_600_000L,
+                    R.string.mute_forever to -1L,
+                ).forEach { (label, until) ->
+                    Text(
+                        stringResource(label),
+                        fontSize = 16.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { close(); pick(until) }
+                            .padding(vertical = 12.dp, horizontal = 8.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.cancel)) } },
+    )
 }
 
 /** True when version a is newer than b ("0.2.0" > "0.1.9"). */
@@ -181,32 +246,66 @@ fun Banner(text: String, onClick: (() -> Unit)? = null) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatList(friends: List<Friend>, openChat: (Long) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var menuFor by remember { mutableStateOf<Long?>(null) }
+    var muteFor by remember { mutableStateOf<Friend?>(null) }
+    muteFor?.let { f ->
+        MuteDialog(stringResource(R.string.mute_chat_title, f.user.display), { muteFor = null }) { until ->
+            scope.launch { runCatching { Store.mute(f.user.id, until) } }
+        }
+    }
     if (friends.isEmpty()) {
         Empty(stringResource(R.string.no_friends))
         return
     }
     LazyColumn(Modifier.fillMaxSize()) {
         items(friends, key = { it.user.id }) { f ->
+            Box {
+            DropdownMenu(menuFor == f.user.id, { menuFor = null }) {
+                if (f.muted) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.unmute)) },
+                        leadingIcon = { Icon(Icons.Rounded.Notifications, null) },
+                        onClick = { menuFor = null; scope.launch { runCatching { Store.mute(f.user.id, 0) } } },
+                    )
+                } else {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.mute)) },
+                        leadingIcon = { Icon(Icons.Rounded.NotificationsOff, null) },
+                        onClick = { menuFor = null; muteFor = f },
+                    )
+                }
+            }
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clickable { openChat(f.user.id) }
+                    .combinedClickable(onClick = { openChat(f.user.id) }, onLongClick = { menuFor = f.user.id })
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CatAvatar(f.user.id, 52.dp, online = f.user.online)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(f.user.display, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            f.user.display, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (f.muted) {
+                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.Rounded.NotificationsOff, stringResource(R.string.muted), Modifier.size(15.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                     val typing by Store.typing.collectAsState()
                     val isTyping = (typing[f.user.id] ?: 0) > System.currentTimeMillis()
                     Text(
                         when {
                             f.blocked -> stringResource(R.string.blocked)
                             isTyping -> stringResource(R.string.typing)
-                            else -> f.lastMessage
+                            else -> Notifier.preview(f.lastKind, f.lastMessage)
                         },
                         color = if (isTyping) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -221,11 +320,12 @@ private fun ChatList(friends: List<Friend>, openChat: (Long) -> Unit) {
                         Box(
                             Modifier
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
+                                .background(if (f.muted) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary)
                                 .padding(horizontal = 7.dp, vertical = 2.dp),
                         ) { Text(f.unread.toString(), color = MaterialTheme.colorScheme.onPrimary, fontSize = 12.sp) }
                     }
                 }
+            }
             }
         }
         item { Spacer(Modifier.height(96.dp)) }

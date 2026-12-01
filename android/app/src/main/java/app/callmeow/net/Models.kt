@@ -30,7 +30,11 @@ data class Friend(
     val unread: Int,
     val lastMessage: String,
     val lastAt: Long,
+    val lastKind: String = "text",
+    val mutedUntil: Long = 0,
 ) {
+    val muted: Boolean get() = mutedUntil > System.currentTimeMillis()
+
     companion object {
         fun from(o: JSONObject) = Friend(
             user = User.from(o),
@@ -38,6 +42,8 @@ data class Friend(
             unread = o.optInt("unread"),
             lastMessage = o.optString("last_message"),
             lastAt = o.optLong("last_at"),
+            lastKind = o.optString("last_kind", "text").ifBlank { "text" },
+            mutedUntil = o.optLong("muted_until"),
         )
     }
 }
@@ -54,8 +60,10 @@ data class Msg(
     val read: Boolean,
     val ref: String? = null,
     val failed: Boolean = false,
+    val kind: String = "text", // text | sticker | buzz
 ) {
     val pending: Boolean get() = id < 0
+    val isText: Boolean get() = kind == "text"
 
     companion object {
         fun from(o: JSONObject) = Msg(
@@ -68,6 +76,7 @@ data class Msg(
             editedAt = o.optLong("edited_at"),
             delivered = o.optBoolean("delivered"),
             read = o.optBoolean("read"),
+            kind = o.optString("kind", "text").ifBlank { "text" },
         )
     }
 }

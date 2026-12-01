@@ -114,7 +114,19 @@ func loadUser(id int64) (*userView, error) {
 		return nil, err
 	}
 	v.Online = hub.isOnline(id)
+	if isInvisible(id) {
+		v.Online, v.LastSeen = false, 0
+	}
 	return v, nil
+}
+
+// viewUser is loadUser as seen by viewer: someone in invisible mode can't see anyone's presence either.
+func viewUser(viewer, id int64) (*userView, error) {
+	v, err := loadUser(id)
+	if err == nil && isInvisible(viewer) {
+		v.Online, v.LastSeen = false, 0
+	}
+	return v, err
 }
 
 // ---- auth ----
@@ -233,6 +245,7 @@ func handleMe(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 			Avatar      *string `json:"avatar"`
 			OldPassword string  `json:"old_password"`
 			NewPassword string  `json:"new_password"`
+			Invisible   *bool   `json:"invisible"`
 		}
 		if err := readJSON(r, &req); err != nil {
 			fail(w, 400, "bad request")
@@ -243,6 +256,16 @@ func handleMe(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 		}
 		if req.Avatar != nil && len(*req.Avatar) < 200 {
 			_, _ = db.Exec(`UPDATE users SET avatar=? WHERE id=?`, *req.Avatar, u.ID)
+		}
+		if req.Invisible != nil && *req.Invisible != isInvisible(u.ID) {
+			v := 0
+			if *req.Invisible {
+				v = 1
+			}
+			_, _ = db.Exec(`UPDATE users SET invisible=? WHERE id=?`, v, u.ID)
+			// friends see this user go offline (or come back), and this user's own view changes
+			hub.broadcastPresence(u.ID, !*req.Invisible && hub.isOnline(u.ID))
+			hub.send(u.ID, map[string]any{"type": "presence_refresh"})
 		}
 		if req.NewPassword != "" {
 			var hash string
@@ -260,7 +283,35 @@ func handleMe(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 		}
 	}
 	me, _ := loadUser(u.ID)
-	writeJSON(w, 200, me)
+	writeJSON(w, 200, map[string]any{
+		"id": me.ID, "phone": me.Phone, "name": me.Name, "avatar": me.Avatar,
+		"online": hub.isOnline(u.ID), "last_seen": me.LastSeen,
+		"invisible": isInvisible(u.ID), "mute_all_until": mutedUntil(u.ID, 0),
+	})
+}
+
+// POST /api/mute {"user_id": 0 for everything, "until": unix ms, -1 = until turned back on, 0 = unmute}
+func handleMute(w http.ResponseWriter, r *http.Request, u *ctxUser) {
+	var req struct {
+		UserID int64 `json:"user_id"`
+		Until  int64 `json:"until"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		fail(w, 400, "bad request")
+		return
+	}
+	if req.Until < 0 {
+		req.Until = muteForever
+	}
+	if req.Until == 0 || req.Until <= now() {
+		_, _ = db.Exec(`DELETE FROM mutes WHERE user_id=? AND peer_id=?`, u.ID, req.UserID)
+	} else {
+		_, _ = db.Exec(`INSERT INTO mutes(user_id,peer_id,until) VALUES(?,?,?)
+			ON CONFLICT(user_id,peer_id) DO UPDATE SET until=excluded.until`, u.ID, req.UserID, req.Until)
+	}
+	out := map[string]any{"type": "mute_changed", "user_id": req.UserID, "until": mutedUntil(u.ID, req.UserID)}
+	hub.send(u.ID, out) // the user's other phones follow along
+	writeJSON(w, 200, out)
 }
 
 // ---- friends ----
@@ -283,18 +334,20 @@ func handleFriends(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 		Blocked     bool   `json:"blocked"`
 		Unread      int    `json:"unread"`
 		LastMessage string `json:"last_message"`
+		LastKind    string `json:"last_kind"`
 		LastAt      int64  `json:"last_at"`
+		MutedUntil  int64  `json:"muted_until"`
 	}
 	out := []friend{}
 	for _, id := range ids {
-		v, err := loadUser(id)
+		v, err := viewUser(u.ID, id)
 		if err != nil {
 			continue
 		}
-		f := friend{userView: v, Blocked: isBlocked(u.ID, id)}
+		f := friend{userView: v, Blocked: isBlocked(u.ID, id), MutedUntil: mutedUntil(u.ID, id)}
 		_ = db.QueryRow(`SELECT COUNT(*) FROM messages WHERE from_id=? AND to_id=? AND read=0 AND deleted=0`, id, u.ID).Scan(&f.Unread)
-		_ = db.QueryRow(`SELECT body, created_at FROM messages WHERE ((from_id=? AND to_id=?) OR (from_id=? AND to_id=?)) AND deleted=0 ORDER BY id DESC LIMIT 1`,
-			u.ID, id, id, u.ID).Scan(&f.LastMessage, &f.LastAt)
+		_ = db.QueryRow(`SELECT body, kind, created_at FROM messages WHERE ((from_id=? AND to_id=?) OR (from_id=? AND to_id=?)) AND deleted=0 ORDER BY id DESC LIMIT 1`,
+			u.ID, id, id, u.ID).Scan(&f.LastMessage, &f.LastKind, &f.LastAt)
 		out = append(out, f)
 	}
 	writeJSON(w, 200, out)
@@ -459,12 +512,13 @@ type message struct {
 	Deleted   bool   `json:"deleted"`
 	Delivered bool   `json:"delivered"`
 	Read      bool   `json:"read"`
+	Kind      string `json:"kind"` // text | sticker | buzz
 }
 
 func scanMessage(s interface{ Scan(...any) error }) (*message, error) {
 	m := &message{}
 	var del, dlv, rd int
-	err := s.Scan(&m.ID, &m.From, &m.To, &m.Body, &m.ReplyTo, &m.CreatedAt, &m.EditedAt, &del, &dlv, &rd)
+	err := s.Scan(&m.ID, &m.From, &m.To, &m.Body, &m.ReplyTo, &m.CreatedAt, &m.EditedAt, &del, &dlv, &rd, &m.Kind)
 	m.Deleted, m.Delivered, m.Read = del == 1, dlv == 1, rd == 1
 	if m.Deleted {
 		m.Body = ""
@@ -472,7 +526,7 @@ func scanMessage(s interface{ Scan(...any) error }) (*message, error) {
 	return m, err
 }
 
-const msgCols = `id, from_id, to_id, body, reply_to, created_at, edited_at, deleted, delivered, read`
+const msgCols = `id, from_id, to_id, body, reply_to, created_at, edited_at, deleted, delivered, read, kind`
 
 func getMessage(id int64) (*message, error) {
 	return scanMessage(db.QueryRow(`SELECT `+msgCols+` FROM messages WHERE id=?`, id))

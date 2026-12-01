@@ -194,6 +194,7 @@ func serve() {
 	mux.HandleFunc("POST /api/friends/respond", auth(handleFriendRespond))
 	mux.HandleFunc("POST /api/friends/remove", auth(handleUnfriend))
 	mux.HandleFunc("POST /api/block", auth(handleBlock))
+	mux.HandleFunc("POST /api/mute", auth(handleMute))
 	mux.HandleFunc("GET /api/messages", auth(handleMessages))
 	mux.HandleFunc("GET /api/ice", auth(handleICE))
 	mux.HandleFunc("GET /api/calls", auth(handleCallHistory))

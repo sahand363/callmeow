@@ -174,6 +174,14 @@ private fun CallScreen(onAccept: () -> Unit) {
                     fontSize = 12.sp,
                 )
             }
+            if (s.state == CallState.Active && (s.bytesUp > 0 || s.bytesDown > 0)) {
+                // data this call has used so far
+                Text(
+                    "\u2191 ${app.callmeow.net.DataUsage.format(s.bytesUp)}   \u2193 ${app.callmeow.net.DataUsage.format(s.bytesDown)}",
+                    color = Color.White.copy(alpha = 0.45f),
+                    fontSize = 12.sp,
+                )
+            }
             Spacer(Modifier.weight(1f))
 
             when (s.state) {

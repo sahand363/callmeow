@@ -78,6 +78,16 @@ import androidx.compose.ui.unit.sp
 import app.callmeow.MeowApp
 import app.callmeow.R
 import app.callmeow.net.Msg
+import app.callmeow.net.Notifier
+import android.widget.Toast
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material.icons.rounded.EmojiEmotions
+import androidx.compose.material.icons.rounded.Keyboard
+import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.unit.IntOffset
 import app.callmeow.net.Prefs
 import app.callmeow.net.Store
 import app.callmeow.net.User
@@ -101,6 +111,31 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
     var confirm by remember { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
     val clock = remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var panel by remember { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val shake = remember { Animatable(0f) }
+
+    // a buzz from this friend shakes the whole chat, Yahoo style
+    LaunchedEffect(peer) {
+        Store.buzzes.collect { from ->
+            if (from == peer) {
+                repeat(6) { i ->
+                    shake.animateTo(if (i % 2 == 0) 18f else -18f, androidx.compose.animation.core.tween(45))
+                }
+                shake.animateTo(0f, androidx.compose.animation.core.tween(45))
+            }
+        }
+    }
+    LaunchedEffect(peer) {
+        Store.buzzFailed.collect { reason ->
+            val msg = when (reason) {
+                "muted" -> ctx.getString(R.string.buzz_muted, user.display)
+                "too_soon" -> ctx.getString(R.string.buzz_too_soon)
+                else -> ctx.getString(R.string.buzz_failed)
+            }
+            Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     DisposableEffect(peer) {
         Store.openChat = peer
@@ -145,6 +180,7 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
                 },
                 actions = {
                     if (friend != null && !friend.blocked) {
+                        IconButton(onClick = { Store.buzz(peer) }) { Icon(Icons.Rounded.Vibration, stringResource(R.string.buzz)) }
                         IconButton(onClick = { call(user, false) }) { Icon(Icons.Rounded.Call, stringResource(R.string.voice_call)) }
                         IconButton(onClick = { call(user, true) }) { Icon(Icons.Rounded.Videocam, stringResource(R.string.video_call)) }
                     }
@@ -168,6 +204,7 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
             Modifier
                 .padding(pad)
                 .fillMaxSize()
+                .offset { IntOffset(shake.value.dp.roundToPx(), 0) }
                 .imePadding(),
         ) {
             val reversed = messages.asReversed()
@@ -186,7 +223,7 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
                         quoted = if (m.replyTo != 0L) messages.firstOrNull { it.id == m.replyTo } else null,
                         peerName = user.display,
                         onReply = { replyTo = m; editing = null },
-                        onEdit = { editing = m; replyTo = null; text = m.body },
+                        onEdit = { editing = m; replyTo = null; text = m.body; panel = false },
                         onDelete = { Store.delete(m) },
                         onCopy = { copy(ctx, m.body) },
                     )
@@ -215,7 +252,7 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
                             stringResource(if (editing != null) R.string.editing else R.string.replying),
                             color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                         )
-                        Text(bar.body, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
+                        Text(Notifier.preview(bar.kind, bar.body), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
                     }
                     IconButton(onClick = {
                         if (editing != null) text = ""
@@ -232,13 +269,33 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
+                IconButton(
+                    onClick = {
+                        if (panel) {
+                            panel = false
+                            keyboard?.show()
+                        } else {
+                            keyboard?.hide()
+                            panel = true
+                        }
+                    },
+                    modifier = Modifier.padding(bottom = 4.dp),
+                ) {
+                    Icon(
+                        if (panel) Icons.Rounded.Keyboard else Icons.Rounded.EmojiEmotions,
+                        stringResource(R.string.emoji),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 TextField(
                     value = text,
                     onValueChange = {
                         text = it
                         if (it.isNotEmpty()) Store.typing(peer)
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .onFocusChanged { if (it.isFocused) panel = false },
                     placeholder = { Text(stringResource(R.string.message_hint)) },
                     maxLines = 5,
                     shape = RoundedCornerShape(24.dp),
@@ -269,8 +326,19 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
                     Icon(if (editing != null) Icons.Rounded.Done else Icons.AutoMirrored.Rounded.Send, stringResource(R.string.send), tint = Color.White)
                 }
             }
+            if (panel) {
+                EmojiStickerPanel(
+                    onEmoji = { e -> text += e },
+                    onSticker = { st ->
+                        Store.sendSticker(peer, st)
+                        replyTo = null
+                    },
+                    modifier = Modifier.navigationBarsPadding(),
+                )
+            }
         }
     }
+    androidx.activity.compose.BackHandler(enabled = panel) { panel = false }
 
     confirm?.let { what ->
         AlertDialog(
@@ -333,6 +401,69 @@ private fun Bubble(
     val mine = m.from == Prefs.myId
     var open by remember { mutableStateOf(false) }
     var askDelete by remember { mutableStateOf(false) }
+    if (m.kind == "buzz") {
+        // a buzz is a little centered line, not a bubble
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.Center) {
+            Text(
+                "\u26A1 " + stringResource(if (mine) R.string.you_buzzed else R.string.buzzed_you) + "  " +
+                    DateUtils.formatDateTime(LocalContext.current, m.createdAt, DateUtils.FORMAT_SHOW_TIME),
+                color = Berry,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Berry.copy(alpha = 0.12f))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+        }
+        return
+    }
+    if (m.kind == "sticker") {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+            Box {
+                Column(
+                    Modifier.combinedClickable(onClick = { open = true }, onLongClick = { open = true }),
+                    horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+                ) {
+                    StickerImage(m.body, 150.dp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            DateUtils.formatDateTime(LocalContext.current, m.createdAt, DateUtils.FORMAT_SHOW_TIME),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp,
+                        )
+                        if (mine) {
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                when {
+                                    m.failed -> Icons.Rounded.ErrorOutline
+                                    m.pending -> Icons.Rounded.Schedule
+                                    m.read -> Icons.Rounded.DoneAll
+                                    else -> Icons.Rounded.Done
+                                },
+                                null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
+                DropdownMenu(open, { open = false }) {
+                    if (!m.pending) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.reply)) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Reply, null) },
+                            onClick = { open = false; onReply() },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.delete_for_everyone), color = Berry) },
+                        leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = Berry) },
+                        onClick = { open = false; askDelete = true },
+                    )
+                }
+            }
+        }
+        if (askDelete) DeleteDialog({ askDelete = false }, onDelete)
+        return
+    }
     val bg = if (mine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh
     val fg = if (mine) Color.White else MaterialTheme.colorScheme.onSurface
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
@@ -364,7 +495,7 @@ private fun Bubble(
                                 if (quoted.from == Prefs.myId) stringResource(R.string.you) else peerName,
                                 color = fg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                             )
-                            Text(quoted.body, color = fg.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(Notifier.preview(quoted.kind, quoted.body), color = fg.copy(alpha = 0.85f), fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -419,13 +550,16 @@ private fun Bubble(
             }
         }
     }
-    if (askDelete) {
-        AlertDialog(
-            onDismissRequest = { askDelete = false },
-            title = { Text(stringResource(R.string.delete_question)) },
-            text = { Text(stringResource(R.string.delete_explain)) },
-            confirmButton = { TextButton(onClick = { askDelete = false; onDelete() }) { Text(stringResource(R.string.delete), color = Berry) } },
-            dismissButton = { TextButton(onClick = { askDelete = false }) { Text(stringResource(R.string.cancel)) } },
-        )
-    }
+    if (askDelete) DeleteDialog({ askDelete = false }, onDelete)
+}
+
+@Composable
+private fun DeleteDialog(close: () -> Unit, onDelete: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(stringResource(R.string.delete_question)) },
+        text = { Text(stringResource(R.string.delete_explain)) },
+        confirmButton = { TextButton(onClick = { close(); onDelete() }) { Text(stringResource(R.string.delete), color = Berry) } },
+        dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.cancel)) } },
+    )
 }

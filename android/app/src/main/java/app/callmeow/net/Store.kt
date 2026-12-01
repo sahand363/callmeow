@@ -21,6 +21,19 @@ object Store {
     val calls = MutableStateFlow<List<CallLog>>(emptyList())
     val typing = MutableStateFlow<Map<Long, Long>>(emptyMap())
     val loggedOut = MutableStateFlow(false)
+
+    /** Invisible mode and the mute-everything switch, both kept on the server. */
+    val invisible = MutableStateFlow(false)
+    val muteAllUntil = MutableStateFlow(0L)
+    val mutedAll: Boolean get() = muteAllUntil.value > System.currentTimeMillis()
+
+    /** Incoming buzzes (peer id), so an open chat can shake. */
+    val buzzes = kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 4)
+    /** Why our own buzz didn't go through ("muted", "too_soon"), for a short toast. */
+    val buzzFailed = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 4)
+
+    /** Whether messages and calls from this friend should arrive silently. */
+    fun isSilenced(peer: Long): Boolean = mutedAll || (friend(peer)?.muted == true)
     private val chats = HashMap<Long, MutableStateFlow<List<Msg>>>()
 
     /** The chat on screen right now, so its messages are marked read and not notified. */
@@ -41,6 +54,12 @@ object Store {
         started = true
         scope.launch { Socket.events.collect { handle(it) } }
         scope.launch {
+            while (true) {
+                runCatching { DataUsage.sample() }
+                kotlinx.coroutines.delay(60_000)
+            }
+        }
+        scope.launch {
             Socket.connected.collect { up ->
                 if (up) {
                     refresh()
@@ -59,7 +78,29 @@ object Store {
         scope.launch {
             runCatching { friends.value = Api.arr("/api/friends").objects().map { Friend.from(it) }.sortedByDescending { it.lastAt } }
             runCatching { requests.value = Api.arr("/api/friends/requests").objects().map { FriendReq.from(it) } }
+            runCatching {
+                val me = Api.obj("/api/me")
+                invisible.value = me.optBoolean("invisible")
+                muteAllUntil.value = me.optLong("mute_all_until")
+            }
         }
+    }
+
+    /** until: epoch ms, -1 = until turned back on, 0 = unmute. peer 0 = everything. */
+    suspend fun mute(peer: Long, until: Long) {
+        val r = Api.postObj("/api/mute", json("user_id" to peer, "until" to until))
+        applyMute(peer, r.optLong("until"))
+    }
+
+    private fun applyMute(peer: Long, until: Long) {
+        if (peer == 0L) muteAllUntil.value = until
+        else friends.update { l -> l.map { if (it.user.id == peer) it.copy(mutedUntil = until) else it } }
+    }
+
+    suspend fun setInvisible(on: Boolean) {
+        Api.post("/api/me", json("invisible" to on))
+        invisible.value = on
+        refresh()
     }
 
     fun refreshCalls() {
@@ -115,17 +156,29 @@ object Store {
         bumpFriend(peer, text, m.createdAt, unreadDelta = 0)
     }
 
+    fun sendSticker(peer: Long, sticker: String) {
+        val ref = UUID.randomUUID().toString()
+        val m = Msg(-System.nanoTime(), Prefs.myId, peer, sticker, 0, System.currentTimeMillis(), 0, false, false, ref, kind = "sticker")
+        chat(peer).update { it + m }
+        if (!Socket.send(json("type" to "msg_send", "to" to peer, "body" to sticker, "kind" to "sticker", "ref" to ref))) Socket.poke()
+        bumpFriend(peer, sticker, m.createdAt, unreadDelta = 0, kind = "sticker")
+    }
+
+    fun buzz(peer: Long) {
+        if (!Socket.send(json("type" to "buzz", "to" to peer))) buzzFailed.tryEmit("offline")
+    }
+
     private fun resendPending() {
         synchronized(chats) { chats.toMap() }.forEach { (peer, flow) ->
             flow.value.filter { it.pending }.forEach { m ->
-                Socket.send(json("type" to "msg_send", "to" to peer, "body" to m.body, "reply_to" to m.replyTo, "ref" to m.ref))
+                Socket.send(json("type" to "msg_send", "to" to peer, "body" to m.body, "kind" to m.kind, "reply_to" to m.replyTo, "ref" to m.ref))
             }
         }
     }
 
     fun edit(m: Msg, body: String) {
         val t = body.trim()
-        if (t.isEmpty() || m.pending) return
+        if (t.isEmpty() || m.pending || !m.isText) return
         Socket.send(json("type" to "msg_edit", "id" to m.id, "body" to t))
     }
 
@@ -152,15 +205,16 @@ object Store {
     private var lastTypingSent = 0L
     fun typing(peer: Long) {
         val now = System.currentTimeMillis()
+        if (invisible.value) return // typing would give away that we're here
         if (now - lastTypingSent > 3000) {
             lastTypingSent = now
             Socket.send(json("type" to "typing", "to" to peer))
         }
     }
 
-    private fun bumpFriend(peer: Long, text: String, at: Long, unreadDelta: Int) {
+    private fun bumpFriend(peer: Long, text: String, at: Long, unreadDelta: Int, kind: String = "text") {
         friends.update { l ->
-            l.map { if (it.user.id == peer) it.copy(lastMessage = text, lastAt = at, unread = it.unread + unreadDelta) else it }
+            l.map { if (it.user.id == peer) it.copy(lastMessage = text, lastKind = kind, lastAt = at, unread = it.unread + unreadDelta) else it }
                 .sortedByDescending { it.lastAt }
         }
     }
@@ -206,11 +260,16 @@ object Store {
                 }
                 val incoming = m.from == peer
                 val viewing = openChat == peer && MeowApp.inForeground
-                bumpFriend(peer, m.body, m.createdAt, if (incoming && !viewing) 1 else 0)
+                bumpFriend(peer, m.body, m.createdAt, if (incoming && !viewing) 1 else 0, m.kind)
                 if (incoming) {
                     typing.update { it - peer }
+                    val name = friend(peer)?.user?.display ?: ""
+                    if (m.kind == "buzz" && ref.isEmpty()) {
+                        buzzes.tryEmit(peer)
+                        Buzz.feel(MeowApp.instance)
+                    }
                     if (viewing) markRead(peer)
-                    else Notifier.message(peer, friend(peer)?.user?.display ?: "", m.body)
+                    else Notifier.message(peer, name, Notifier.preview(m.kind, m.body), silent = isSilenced(peer))
                 }
                 if (friend(peer) == null) refresh()
             }
@@ -259,7 +318,9 @@ object Store {
                 val from = User.from(ev.optJSONObject("from"))
                 Notifier.friendRequest(from.display)
             }
-            "friend_added", "friend_removed" -> refresh()
+            "friend_added", "friend_removed", "presence_refresh" -> refresh()
+            "mute_changed" -> applyMute(ev.optLong("user_id"), ev.optLong("until"))
+            "buzz_failed" -> buzzFailed.tryEmit(ev.optString("reason"))
             "error" -> {
                 val ref = ev.optString("ref", "")
                 if (ref.isNotEmpty()) synchronized(chats) { chats.values.toList() }.forEach { f ->

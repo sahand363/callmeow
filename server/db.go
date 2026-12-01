@@ -82,8 +82,57 @@ func openDB(dir string) error {
 		return err
 	}
 	db.SetMaxOpenConns(1)
-	_, err = db.Exec(schema)
+	if _, err = db.Exec(schema); err != nil {
+		return err
+	}
+	return migrate()
+}
+
+// migrate adds columns and tables introduced after 0.2, safe to run on every start.
+func migrate() error {
+	addCol := func(table, col, def string) error {
+		var n int
+		_ = db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('`+table+`') WHERE name=?`, col).Scan(&n)
+		if n > 0 {
+			return nil
+		}
+		_, err := db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + col + ` ` + def)
+		return err
+	}
+	if err := addCol("users", "invisible", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	if err := addCol("messages", "kind", "TEXT NOT NULL DEFAULT 'text'"); err != nil {
+		return err
+	}
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS mutes (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  peer_id INTEGER NOT NULL DEFAULT 0, -- 0 = everything
+  until INTEGER NOT NULL,             -- unix ms; muteForever = until I turn it back on
+  PRIMARY KEY (user_id, peer_id)
+)`)
 	return err
+}
+
+const muteForever int64 = 1 << 62
+
+// mutedUntil returns when uid's mute of peer (0 = everything) ends, or 0 when not muted.
+func mutedUntil(uid, peer int64) int64 {
+	var until int64
+	_ = db.QueryRow(`SELECT until FROM mutes WHERE user_id=? AND peer_id=?`, uid, peer).Scan(&until)
+	if until <= now() {
+		return 0
+	}
+	return until
+}
+
+// hasMuted reports whether uid has silenced messages from peer, directly or by muting everything.
+func hasMuted(uid, peer int64) bool { return mutedUntil(uid, 0) > 0 || mutedUntil(uid, peer) > 0 }
+
+func isInvisible(uid int64) bool {
+	var n int
+	_ = db.QueryRow(`SELECT invisible FROM users WHERE id=?`, uid).Scan(&n)
+	return n == 1
 }
 
 func now() int64 { return time.Now().UnixMilli() }

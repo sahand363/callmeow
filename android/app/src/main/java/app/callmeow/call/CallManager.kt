@@ -68,6 +68,8 @@ data class CallUi(
     val reconnecting: Boolean = false,
     val rttMs: Int = -1,
     val route: String = "",
+    val bytesUp: Long = 0, // this call so far
+    val bytesDown: Long = 0,
 )
 
 /** One call at a time: signaling over the socket, media over WebRTC through the user's TURN server. */
@@ -226,9 +228,10 @@ object CallManager {
                 val from = User.from(ev.optJSONObject("from"))
                 val video = ev.optBoolean("video")
                 ui.value = CallUi(state = CallState.Incoming, peer = from, video = video, callId = id, camOn = video)
-                Ringer.ring(ctx)
-                Notifier.incomingCall(from.display, video)
-                if (MeowApp.inForeground) openCallScreen()
+                val silent = app.callmeow.net.Store.isSilenced(from.id)
+                if (!silent) Ringer.ring(ctx)
+                Notifier.incomingCall(from.display, video, silent)
+                if (MeowApp.inForeground && !silent) openCallScreen()
             }
             "call_accepted" -> if (id == s.callId && s.state == CallState.Outgoing) {
                 Ringer.stop()
@@ -490,7 +493,25 @@ object CallManager {
                         null -> ""
                         else -> "direct ${proto?.uppercase() ?: ""}".trim()
                     }
-                    scope.launch { ui.update { it.copy(rttMs = rtt?.let { r -> (r * 1000).toInt() } ?: -1, route = route) } }
+                    // bytes over the active path; summed over every transport in case of a switch
+                    var up = 0L
+                    var down = 0L
+                    all.values.filter { it.type == "transport" }.forEach {
+                        up += (it.members["bytesSent"] as? Number)?.toLong() ?: 0
+                        down += (it.members["bytesReceived"] as? Number)?.toLong() ?: 0
+                    }
+                    if (up == 0L && down == 0L) {
+                        up = (pair.members["bytesSent"] as? Number)?.toLong() ?: 0
+                        down = (pair.members["bytesReceived"] as? Number)?.toLong() ?: 0
+                    }
+                    scope.launch {
+                        ui.update {
+                            it.copy(
+                                rttMs = rtt?.let { r -> (r * 1000).toInt() } ?: -1, route = route,
+                                bytesUp = maxOf(it.bytesUp, up), bytesDown = maxOf(it.bytesDown, down),
+                            )
+                        }
+                    }
                 }
                 delay(2000)
             }

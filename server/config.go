@@ -11,26 +11,26 @@ import (
 
 // Config is stored as JSON at /etc/callmeow/config.json.
 type Config struct {
-	Listen            string `json:"listen"`              // e.g. ":8443"
-	Domain            string `json:"domain"`              // e.g. "call.example.com" (empty = use IP)
-	PublicIP          string `json:"public_ip"`           // detected at install
-	CertFile          string `json:"cert_file"`           // TLS cert (empty = plain HTTP)
-	KeyFile           string `json:"key_file"`            // TLS key
-	PanelPath         string `json:"panel_path"`          // secret panel path, e.g. "/panel-ab12cd"
-	AdminUser         string `json:"admin_user"`          //
-	AdminPassHash     string `json:"admin_pass_hash"`     // bcrypt
-	TurnSecret        string `json:"turn_secret"`         // shared with coturn (use-auth-secret)
-	TurnPort          int    `json:"turn_port"`           // 3478
-	TurnTLSPort       int    `json:"turn_tls_port"`       // 5349 (0 = off)
-	RelayOnly         bool   `json:"relay_only"`          // force all media through our TURN server
-	MaxVideoKbps      int    `json:"max_video_kbps"`      // quality ceiling sent to clients
-	ConfigRev         int    `json:"config_rev"`          // one-time migrations of old defaults
-	SMSEnabled        bool   `json:"sms_enabled"`         // phone verification by SMS (off by default)
-	SMSProviderURL    string `json:"sms_provider_url"`    // generic HTTP gateway, {phone} and {code} placeholders
-	AutoBlockRejects  int    `json:"auto_block_rejects"`  // auto-block sender after N rejected requests (0 = off)
-	RegistrationOpen  bool   `json:"registration_open"`   // allow new sign-ups
-	DataDir           string `json:"data_dir"`            // /var/lib/callmeow
-	DefaultCC         string `json:"default_cc"`          // country code for numbers typed with a leading 0, e.g. "98"
+	Listen           string `json:"listen"`             // e.g. ":8443"
+	Domain           string `json:"domain"`             // e.g. "call.example.com" (empty = use IP)
+	PublicIP         string `json:"public_ip"`          // detected at install
+	CertFile         string `json:"cert_file"`          // TLS cert (empty = plain HTTP)
+	KeyFile          string `json:"key_file"`           // TLS key
+	PanelPath        string `json:"panel_path"`         // secret panel path, e.g. "/panel-ab12cd"
+	AdminUser        string `json:"admin_user"`         //
+	AdminPassHash    string `json:"admin_pass_hash"`    // bcrypt
+	TurnSecret       string `json:"turn_secret"`        // shared with coturn (use-auth-secret)
+	TurnPort         int    `json:"turn_port"`          // 3478
+	TurnTLSPort      int    `json:"turn_tls_port"`      // 5349 (0 = off)
+	RelayOnly        bool   `json:"relay_only"`         // force all media through our TURN server
+	MaxVideoKbps     int    `json:"max_video_kbps"`     // quality ceiling sent to clients
+	ConfigRev        int    `json:"config_rev"`         // one-time migrations of old defaults
+	SMSEnabled       bool   `json:"sms_enabled"`        // phone verification by SMS (off by default)
+	SMSProviderURL   string `json:"sms_provider_url"`   // generic HTTP gateway, {phone} and {code} placeholders
+	AutoBlockRejects int    `json:"auto_block_rejects"` // auto-block sender after N rejected requests (0 = off)
+	RegistrationOpen bool   `json:"registration_open"`  // allow new sign-ups
+	DataDir          string `json:"data_dir"`           // /var/lib/callmeow
+	DefaultCC        string `json:"default_cc"`         // country code for numbers typed with a leading 0, e.g. "98"
 }
 
 var (

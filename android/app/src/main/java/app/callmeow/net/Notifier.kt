@@ -18,6 +18,7 @@ object Notifier {
     const val CH_CALLS = "calls_v1"
     const val CH_SERVICE = "service"
     const val CH_MISSED = "missed"
+    const val CH_SILENT = "silent" // muted chats and mute-everything: shows up, makes no sound
     const val ID_SERVICE = 1
     const val ID_CALL = 2
     const val ID_REQUEST = 3
@@ -37,6 +38,10 @@ object Notifier {
                 lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
             })
             m.createNotificationChannel(NotificationChannel(CH_MISSED, ctx.getString(R.string.ch_missed), NotificationManager.IMPORTANCE_DEFAULT))
+            m.createNotificationChannel(NotificationChannel(CH_SILENT, ctx.getString(R.string.ch_silent), NotificationManager.IMPORTANCE_LOW).apply {
+                setSound(null, null)
+                enableVibration(false)
+            })
             m.createNotificationChannel(NotificationChannel(CH_SERVICE, ctx.getString(R.string.ch_service), NotificationManager.IMPORTANCE_MIN).apply {
                 setShowBadge(false)
             })
@@ -78,19 +83,27 @@ object Notifier {
 
     private val messageLines = HashMap<Long, MutableList<String>>()
 
-    fun message(peer: Long, name: String, text: String) {
+    /** What a message looks like in a notification or the chat list. */
+    fun preview(kind: String, body: String): String = when (kind) {
+        "sticker" -> "\uD83D\uDC31 " + ctx.getString(R.string.sticker)
+        "buzz" -> "\u26A1 BUZZ!"
+        else -> body
+    }
+
+    fun message(peer: Long, name: String, text: String, silent: Boolean = false) {
         val lines = synchronized(messageLines) { messageLines.getOrPut(peer) { mutableListOf() }.also { it.add(text); while (it.size > 6) it.removeAt(0) }.toList() }
         val style = NotificationCompat.InboxStyle()
         lines.forEach { style.addLine(it) }
-        val n = NotificationCompat.Builder(ctx, CH_MESSAGES)
+        val n = NotificationCompat.Builder(ctx, if (silent) CH_SILENT else CH_MESSAGES)
             .setSmallIcon(R.drawable.ic_paw)
+            .setSilent(silent)
             .setContentTitle(name.ifBlank { ctx.getString(R.string.app_name) })
             .setContentText(text)
             .setStyle(style)
             .setNumber(lines.size)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(if (silent) NotificationCompat.PRIORITY_LOW else NotificationCompat.PRIORITY_HIGH)
             .setContentIntent(openApp(peer))
             .build()
         notify(peer.toInt() + 1000, n)
@@ -120,12 +133,12 @@ object Notifier {
         return PendingIntent.getActivity(ctx, if (accept) 11 else 10, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
-    fun incomingCall(name: String, video: Boolean) {
+    fun incomingCall(name: String, video: Boolean, silent: Boolean = false) {
         val decline = PendingIntent.getBroadcast(
             ctx, 12, Intent(ctx, CallActionReceiver::class.java).setAction(CallActionReceiver.DECLINE),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val n = NotificationCompat.Builder(ctx, CH_CALLS)
+        val b = NotificationCompat.Builder(ctx, if (silent) CH_SILENT else CH_CALLS)
             .setSmallIcon(R.drawable.ic_paw)
             .setContentTitle(name)
             .setContentText(ctx.getString(if (video) R.string.incoming_video else R.string.incoming_voice))
@@ -134,12 +147,12 @@ object Notifier {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setAutoCancel(false)
-            .setFullScreenIntent(callIntent(false), true)
             .setContentIntent(callIntent(false))
             .addAction(0, ctx.getString(R.string.decline), decline)
             .addAction(0, ctx.getString(R.string.accept), callIntent(true))
-            .build()
-        notify(ID_CALL, n)
+        // muted: no screen popping up, just a quiet notification to answer from
+        if (!silent) b.setFullScreenIntent(callIntent(false), true) else b.setSilent(true)
+        notify(ID_CALL, b.build())
     }
 
     fun cancelCall() = nm.cancel(ID_CALL)

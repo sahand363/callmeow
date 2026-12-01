@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -171,8 +172,13 @@ func (h *Hub) broadcastPresence(uid int64, online bool) {
 	}
 	rows.Close()
 	ev := map[string]any{"type": "presence", "user_id": uid, "online": online, "last_seen": now()}
+	if isInvisible(uid) {
+		ev["online"], ev["last_seen"] = false, 0
+	}
 	for _, id := range ids {
-		h.send(id, ev)
+		if !isInvisible(id) { // invisible users don't get to see others either
+			h.send(id, ev)
+		}
 	}
 }
 
@@ -277,12 +283,17 @@ func (c *client) handle(ev map[string]any) {
 	case "msg_send":
 		to := num(ev["to"])
 		body := strings.TrimSpace(str(ev["body"]))
-		if body == "" || len(body) > 8000 || !canTalk(c.uid, to) {
+		kind := str(ev["kind"])
+		if kind == "" {
+			kind = "text"
+		}
+		if (kind != "text" && !(kind == "sticker" && stickerID.MatchString(body))) ||
+			body == "" || len(body) > 8000 || !canTalk(c.uid, to) {
 			c.reply(map[string]any{"type": "error", "ref": ev["ref"], "error": "not_allowed"})
 			return
 		}
-		res, err := db.Exec(`INSERT INTO messages(from_id,to_id,body,reply_to,created_at) VALUES(?,?,?,?,?)`,
-			c.uid, to, body, num(ev["reply_to"]), now())
+		res, err := db.Exec(`INSERT INTO messages(from_id,to_id,body,reply_to,created_at,kind) VALUES(?,?,?,?,?,?)`,
+			c.uid, to, body, num(ev["reply_to"]), now(), kind)
 		if err != nil {
 			return
 		}
@@ -297,7 +308,7 @@ func (c *client) handle(ev map[string]any) {
 		id := num(ev["id"])
 		body := strings.TrimSpace(str(ev["body"]))
 		m, err := getMessage(id)
-		if err != nil || m.From != c.uid || m.Deleted || body == "" || len(body) > 8000 {
+		if err != nil || m.From != c.uid || m.Deleted || m.Kind != "text" || body == "" || len(body) > 8000 {
 			return
 		}
 		_, _ = db.Exec(`UPDATE messages SET body=?, edited_at=? WHERE id=?`, body, now(), id)
@@ -333,8 +344,30 @@ func (c *client) handle(ev map[string]any) {
 
 	case "typing":
 		to := num(ev["to"])
-		if canTalk(c.uid, to) {
+		if canTalk(c.uid, to) && !isInvisible(c.uid) {
 			hub.send(to, map[string]any{"type": "typing", "from": c.uid})
+		}
+
+	case "buzz": // the old Yahoo Messenger nudge: shakes the friend's chat
+		to := num(ev["to"])
+		fail := func(reason string) { c.reply(map[string]any{"type": "buzz_failed", "to": to, "reason": reason}) }
+		switch {
+		case !canTalk(c.uid, to):
+			fail("not_allowed")
+		case hasMuted(to, c.uid):
+			fail("muted")
+		case !buzzAllowed(c.uid, to):
+			fail("too_soon")
+		default:
+			res, err := db.Exec(`INSERT INTO messages(from_id,to_id,body,reply_to,created_at,kind) VALUES(?,?,'BUZZ',0,?,'buzz')`, c.uid, to, now())
+			if err != nil {
+				return
+			}
+			id, _ := res.LastInsertId()
+			if hub.send(to, map[string]any{"type": "msg_new", "message": mustMsg(id)}) {
+				_, _ = db.Exec(`UPDATE messages SET delivered=1 WHERE id=?`, id)
+			}
+			hub.send(c.uid, map[string]any{"type": "msg_new", "message": mustMsg(id)})
 		}
 
 	// ---- call signaling ----
@@ -423,6 +456,30 @@ func (c *client) handle(ev map[string]any) {
 		}
 		hub.send(peer, map[string]any{"type": "call_signal", "call_id": ac.ID, "data": ev["data"]})
 	}
+}
+
+var stickerID = regexp.MustCompile(`^[a-z0-9_]{1,32}$`)
+
+const buzzEvery = 10 * time.Second
+
+var (
+	buzzMu   sync.Mutex
+	lastBuzz = map[[2]int64]time.Time{}
+)
+
+// buzzAllowed lets one buzz per sender and friend every 10 seconds.
+func buzzAllowed(from, to int64) bool {
+	buzzMu.Lock()
+	defer buzzMu.Unlock()
+	k := [2]int64{from, to}
+	if time.Since(lastBuzz[k]) < buzzEvery {
+		return false
+	}
+	lastBuzz[k] = time.Now()
+	if len(lastBuzz) > 10000 {
+		lastBuzz = map[[2]int64]time.Time{}
+	}
+	return true
 }
 
 func mustMsg(id int64) *message {

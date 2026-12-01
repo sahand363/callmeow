@@ -1,6 +1,10 @@
 package app.callmeow.ui
 
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.compose.material.icons.rounded.DataUsage
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.Switch
+import app.callmeow.net.DataUsage
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -131,6 +135,10 @@ fun SettingsScreen(back: () -> Unit, activity: MainActivity) {
     var pickLang by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     var batteryNeeded by remember { mutableStateOf(activity.batteryOptimized) }
+    val invisible by Store.invisible.collectAsState()
+    val usage by DataUsage.totals.collectAsState()
+    var confirmReset by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { runCatching { DataUsage.sample() } }
 
     Scaffold(topBar = { SimpleTop(stringResource(R.string.settings), back) }) { pad ->
         Column(
@@ -148,6 +156,30 @@ fun SettingsScreen(back: () -> Unit, activity: MainActivity) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             Item(Icons.Rounded.Edit, stringResource(R.string.your_name), name) { editName = true }
             Item(Icons.Rounded.Key, stringResource(R.string.change_password), null) { changePass = true }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { scope.launch { runCatching { Store.setInvisible(!invisible) } } }
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.VisibilityOff, null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(18.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.invisible), fontSize = 16.sp)
+                    Text(
+                        stringResource(if (invisible) R.string.invisible_on else R.string.invisible_off),
+                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(invisible, { on -> scope.launch { runCatching { Store.setInvisible(on) } } })
+            }
+            Item(
+                Icons.Rounded.DataUsage,
+                stringResource(R.string.data_usage),
+                stringResource(R.string.data_usage_line, DataUsage.format(usage.tx), DataUsage.format(usage.rx)) + "\n" +
+                    stringResource(R.string.data_usage_since, shortTime(if (usage.since > 0) usage.since else System.currentTimeMillis())),
+            ) { confirmReset = true }
             Item(
                 Icons.Rounded.Language, stringResource(R.string.language),
                 stringResource(if (currentLang() == "fa") R.string.lang_fa else R.string.lang_en),
@@ -171,6 +203,15 @@ fun SettingsScreen(back: () -> Unit, activity: MainActivity) {
             )
             Spacer(Modifier.height(32.dp))
         }
+    }
+
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text(stringResource(R.string.data_reset_question)) },
+            confirmButton = { TextButton(onClick = { confirmReset = false; DataUsage.reset() }) { Text(stringResource(R.string.reset)) } },
+            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text(stringResource(R.string.cancel)) } },
+        )
     }
 
     if (editName) {
