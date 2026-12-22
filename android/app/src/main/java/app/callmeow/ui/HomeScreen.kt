@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.CallMade
 import androidx.compose.material.icons.rounded.CallMissed
 import androidx.compose.material.icons.rounded.CallReceived
 import androidx.compose.material.icons.rounded.Pets
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Settings
@@ -102,10 +103,14 @@ fun HomeScreen(
     var update by remember { mutableStateOf("") }
     val muteAll by Store.muteAllUntil.collectAsState()
     var muteDialog by remember { mutableStateOf(false) }
+    var newGroup by remember { mutableStateOf(false) }
+    val openRooms by app.callmeow.call.RoomManager.open.collectAsState()
+    val roomUi by app.callmeow.call.RoomManager.ui.collectAsState()
     val scope = rememberCoroutineScope()
     val mutedNow = muteAll > System.currentTimeMillis()
 
     LaunchedEffect(Unit) {
+        app.callmeow.call.RoomManager.refreshOpen()
         Store.refresh()
         runCatching {
             val info = Api.obj("/api/app")
@@ -133,6 +138,9 @@ fun HomeScreen(
                             stringResource(if (mutedNow) R.string.unmute else R.string.mute_all),
                             tint = if (mutedNow) Berry else MaterialTheme.colorScheme.onSurface,
                         )
+                    }
+                    IconButton(onClick = { newGroup = true }) {
+                        Icon(Icons.Rounded.Groups, stringResource(R.string.new_group_call))
                     }
                     IconButton(onClick = openRequests) {
                         BadgedBox(badge = { if (requests.isNotEmpty()) Badge { Text(requests.size.toString()) } }) {
@@ -170,6 +178,14 @@ fun HomeScreen(
             if (requests.isNotEmpty()) {
                 Banner(stringResource(R.string.pending_requests, requests.size), onClick = openRequests)
             }
+            // group calls still going that I can join (again)
+            if (roomUi.state == app.callmeow.call.RoomState.Idle || roomUi.state == app.callmeow.call.RoomState.Ended) {
+                openRooms.values.filter { r -> r.members.isNotEmpty() && r.members.none { it.user.id == app.callmeow.net.Prefs.myId } }.forEach { r ->
+                    Banner(stringResource(R.string.group_call_going, r.members.joinToString(", ") { it.user.display })) {
+                        activity.withCallPermissions(r.video) { app.callmeow.call.RoomManager.join(r) }
+                    }
+                }
+            }
             TabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.background) {
                 Tab(tab == 0, { tab = 0 }, text = { Text(stringResource(R.string.chats)) })
                 Tab(tab == 1, { tab = 1; Store.refreshCalls() }, text = { Text(stringResource(R.string.calls)) })
@@ -179,6 +195,18 @@ fun HomeScreen(
     }
 
     if (adding) AddFriendDialog { adding = false }
+    if (newGroup) {
+        app.callmeow.call.FriendPicker(
+            title = stringResource(R.string.new_group_call),
+            confirm = stringResource(R.string.invite),
+            limit = 15,
+            withMode = true,
+            onDismiss = { newGroup = false },
+        ) { ids, video ->
+            newGroup = false
+            activity.withCallPermissions(video) { app.callmeow.call.RoomManager.create(ids, video) }
+        }
+    }
     if (muteDialog) {
         MuteDialog(stringResource(R.string.mute_all), { muteDialog = false }) { until ->
             scope.launch { runCatching { Store.mute(0, until) } }

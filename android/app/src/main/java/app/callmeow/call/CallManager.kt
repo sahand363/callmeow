@@ -135,7 +135,7 @@ object CallManager {
     // ---------------------------------------------------------------- user actions
 
     fun startOutgoing(peer: User, video: Boolean) {
-        if (busy) return
+        if (busy || RoomManager.busy) return
         resetJob?.cancel()
         ref = UUID.randomUUID().toString()
         acceptedHere = true
@@ -223,6 +223,10 @@ object CallManager {
             "call_failed" -> if (ev.optString("ref") == ref) finish(ev.optString("reason", "failed"), notifyPeer = false)
             "call_incoming" -> {
                 if (busy) return // the server already tells a second caller we're busy
+                if (RoomManager.busy) { // in a group call: say no right away instead of ringing out
+                    Socket.send(json("type" to "call_reject", "call_id" to id))
+                    return
+                }
                 resetJob?.cancel()
                 acceptedHere = false
                 val from = User.from(ev.optJSONObject("from"))
@@ -282,7 +286,7 @@ object CallManager {
 
     // ---------------------------------------------------------------- WebRTC
 
-    private fun ensureFactory(): PeerConnectionFactory {
+    internal fun ensureFactory(): PeerConnectionFactory {
         factory?.let { return it }
         PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(ctx).createInitializationOptions())
         // WebRTC's own echo canceller (AEC3) instead of the phone's: many phones' built-in AEC
@@ -523,7 +527,7 @@ object CallManager {
 
     private fun audio() = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
-    private fun startAudio(video: Boolean) {
+    internal fun startAudio(video: Boolean) {
         val am = audio()
         prevAudioMode = am.mode
         am.mode = AudioManager.MODE_IN_COMMUNICATION
@@ -536,7 +540,7 @@ object CallManager {
         }
     }
 
-    private fun setSpeaker(on: Boolean) {
+    internal fun setSpeaker(on: Boolean) {
         val am = audio()
         if (Build.VERSION.SDK_INT >= 31) {
             if (on) {
@@ -551,7 +555,7 @@ object CallManager {
         if (on) proximity?.let { if (it.isHeld) it.release() }
     }
 
-    private fun stopAudio() {
+    internal fun stopAudio() {
         val am = audio()
         if (Build.VERSION.SDK_INT >= 31) {
             am.clearCommunicationDevice()

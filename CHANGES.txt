@@ -1,17 +1,25 @@
-CallMeow 0.6.0 - files changed since 0.5.0 (copy over the repo, same paths)
-Apply 0.5.0 first if you haven't. Then commit and publish a release with tag v0.6.0.
-Update the server first, then the app (both sides of a call need 0.6.0 to meet on a relay).
+CallMeow 0.7.0 - files changed since 0.6.0 (copy over the repo, same paths)
+Apply 0.5.0 and 0.6.0 first. Then commit and publish a release with tag v0.7.0.
+Update the server first, then the app.
 
-1. Relays (people abroad)
-   - Panel -> Relays: enter the relay IP + name -> Add relay -> Copy command.
-   - Run that command as root on the relay server. relay.sh installs callmeow-relay + its own coturn,
-     picks free ports (leaves anything already listening alone), opens ufw, checks the main server answers.
-   - The panel then shows the address to give people abroad (relay-IP:port). They type it as the server address.
-   - Via a relay: no main-server IP/domain is ever sent to them, calls use only the relay's TURN,
-     ICE candidates with other addresses are removed, and the panel returns 404.
-   - The person in Iran calling them also meets on the relay's TURN, so they need to reach the relay.
-2. Ringtones: 7 meows (real cat recordings, CC0 / public domain, credits in README),
-   record your own up to 30 s, or pick a WAV/MP3/OGG/M4A up to 30 s. Settings -> Ringtone.
-   Outgoing ringback stays the classic meow.
+Group calls (voice or video)
+- Home -> group icon (top bar) -> pick friends -> Voice or Video.
+- Inside the call: + adds more people (your own friends). Anyone in the call can add.
+- The call stays open while anyone is in it. Whoever left (creator included) can join again
+  from the banner on Home. It closes a minute after the last person leaves.
+- Layout follows the number of people: alone = full screen; two = the other person full,
+  you small in the corner; more = one big tile (the creator by default) with the rest in a strip.
+  Tap anyone to make them big (tap again to undo). The grid button shows everyone the same size,
+  sized to fill the screen.
+- Max people: panel -> Settings -> "People in a group call" (default 8, 2 to 16).
+- Media goes through the server (pion SFU, Opus + VP8, 640x360 at up to 600 kbps per person).
+  Each phone uploads once. Server bandwidth grows fast: 8 people on video ~ 34 Mbit/s out.
+- NEW PORT: UDP on the same number as the app port (8443/udp by default). install.sh now checks
+  it and opens it in ufw; open it in your provider's firewall too. On an existing server:
+  ufw allow 8443/udp  (or your app port).
+- People abroad on a relay join the same way; their media meets the server on the relay's TURN,
+  so they still never see the main server's address.
+- During a group call a 1:1 call to you is declined right away (and the other way round).
 
-New files: relay.sh, server/relay.go, server/relay_test.go, call/Ringtones.kt, ui/RingtoneDialog.kt, res/raw/meow_*.ogg
+New files: server/room.go, server/room_test.go, call/RoomManager.kt, call/RoomActivity.kt
+New Go dependency: github.com/pion/webrtc/v4 (go.mod / go.sum included)

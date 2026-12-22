@@ -49,12 +49,18 @@ class MainActivity : AppCompatActivity() {
 
     private val openChat = MutableStateFlow(0L)
     private var pendingCall: Pair<User, Boolean>? = null
+    private var pendingRoom: (() -> Unit)? = null
 
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val callPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         val call = pendingCall
         pendingCall = null
-        if (call != null && res[Manifest.permission.RECORD_AUDIO] != false) CallManager.startOutgoing(call.first, call.second)
+        val room = pendingRoom
+        pendingRoom = null
+        if (res[Manifest.permission.RECORD_AUDIO] != false) {
+            if (call != null) CallManager.startOutgoing(call.first, call.second)
+            room?.invoke()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,6 +80,7 @@ class MainActivity : AppCompatActivity() {
         if (Prefs.loggedIn) {
             Socket.poke()
             if (CallManager.busy) startActivity(Intent(this, CallActivity::class.java))
+            else if (app.callmeow.call.RoomManager.inRoom) startActivity(Intent(this, app.callmeow.call.RoomActivity::class.java))
         }
     }
 
@@ -91,6 +98,20 @@ class MainActivity : AppCompatActivity() {
         if (need.isEmpty()) CallManager.startOutgoing(user, video)
         else {
             pendingCall = user to video
+            callPermissions.launch(need.toTypedArray())
+        }
+    }
+
+    /** Group calls (0.7.0): asks for the microphone (and camera) first, then [then]. */
+    fun withCallPermissions(video: Boolean, then: () -> Unit) {
+        val need = buildList {
+            add(Manifest.permission.RECORD_AUDIO)
+            if (video) add(Manifest.permission.CAMERA)
+            if (Build.VERSION.SDK_INT >= 31) add(Manifest.permission.BLUETOOTH_CONNECT)
+        }.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+        if (need.isEmpty()) then()
+        else {
+            pendingRoom = then
             callPermissions.launch(need.toTypedArray())
         }
     }

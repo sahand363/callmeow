@@ -591,6 +591,10 @@ func handleICE(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 	}
 	if rl != nil && rl.TurnPort > 0 {
 		host, turnPort, tlsPort, relayOnly = rl.IP, rl.TurnPort, 0, true
+	} else if r.URL.Query().Get("room") != "" {
+		// group calls (0.7.0): the other end is this server itself, so phones reach it directly
+		// (TURN stays as the way out of networks that block UDP); no phone sees another's address
+		relayOnly = false
 	}
 	user := fmt.Sprintf("%d:%d", time.Now().Add(12*time.Hour).Unix(), u.ID)
 	mac := hmac.New(sha1.New, []byte(c.TurnSecret))

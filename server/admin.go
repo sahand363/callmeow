@@ -223,6 +223,7 @@ type adminSettings struct {
 	MaxFileMB        *int    `json:"max_file_mb"`
 	WeeklyQuotaGB    *int    `json:"weekly_quota_gb"`
 	RetentionDays    *int    `json:"file_retention_days"`
+	MaxRoomSize      *int    `json:"max_room_size"`
 }
 
 func handleAdminSettings(w http.ResponseWriter, r *http.Request) {
@@ -260,6 +261,9 @@ func handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 			if s.RetentionDays != nil && *s.RetentionDays >= 1 && *s.RetentionDays <= 3650 {
 				c.FileRetentionDays = *s.RetentionDays
 			}
+			if s.MaxRoomSize != nil && *s.MaxRoomSize >= 2 && *s.MaxRoomSize <= maxMaxRoomSize {
+				c.MaxRoomSize = *s.MaxRoomSize
+			}
 		})
 	}
 	c := getCfg()
@@ -269,6 +273,7 @@ func handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 		"registration_open": c.RegistrationOpen, "server_url": serverURL(),
 		"max_file_mb": c.maxFileBytes() >> 20, "weekly_quota_gb": c.weeklyQuotaBytes() >> 30,
 		"file_retention_days": int(c.retention() / (24 * time.Hour)),
+		"max_room_size": c.maxRoomSize(), "sfu_port": c.sfuPort(),
 	})
 }
 

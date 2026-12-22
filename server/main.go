@@ -19,7 +19,7 @@ import (
 )
 
 // Version is set at build time (-ldflags "-X main.Version=0.4.0"); this is the fallback.
-var Version = "0.6.0"
+var Version = "0.7.0"
 
 //go:embed panel
 var panelFS embed.FS
@@ -118,6 +118,10 @@ func main() {
 				c.WeeklyQuotaGB, _ = strconv.Atoi(v)
 			case "file_retention_days":
 				c.FileRetentionDays, _ = strconv.Atoi(v)
+			case "max_room_size":
+				c.MaxRoomSize, _ = strconv.Atoi(v)
+			case "sfu_port":
+				c.SFUPort, _ = strconv.Atoi(v)
 			case "panel_path":
 				c.PanelPath = "/" + strings.Trim(v, "/")
 			default:
@@ -214,6 +218,9 @@ func serve() {
 		log.Fatalf("db: %v", err)
 	}
 	go fileJanitor()
+	if _, err := sfu(); err != nil {
+		log.Printf("%v (group calls are off until it's free)", err)
+	}
 
 	srv := &http.Server{
 		Addr:              c.Listen,
@@ -249,6 +256,7 @@ func routes(pp string) *http.ServeMux {
 	mux.HandleFunc("GET /api/messages", auth(handleMessages))
 	mux.HandleFunc("GET /api/ice", auth(handleICE))
 	mux.HandleFunc("GET /api/calls", auth(handleCallHistory))
+	mux.HandleFunc("GET /api/rooms", auth(handleRooms))
 	mux.HandleFunc("POST /api/files", auth(handleUpload))
 	mux.HandleFunc("GET /api/files/{id}", auth(handleDownload))
 	mux.HandleFunc("GET /api/app", handleAppInfo)

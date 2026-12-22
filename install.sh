@@ -86,12 +86,12 @@ cur() { [[ -f "$ETC/config.json" ]] && jq -r ".$1 // empty" "$ETC/config.json" |
 WANT_PANEL=$(cur listen | sed 's/.*://'); WANT_PANEL=${WANT_PANEL:-8443}
 WANT_TURN=$(cur turn_port); WANT_TURN=${WANT_TURN:-3478}
 WANT_TLS=$(cur turn_tls_port); WANT_TLS=${WANT_TLS:-5349}
-PANEL_PORT=$(pick_port "$WANT_PANEL" tcp)
+PANEL_PORT=$(pick_port "$WANT_PANEL" tcp udp)   # UDP of the same number: group-call media
 TURN_PORT=$(pick_port "$WANT_TURN" tcp udp)
 TLS_PORT=$WANT_TLS
 if [[ "$TLS_PORT" != 0 ]]; then TLS_PORT=$(pick_port "$WANT_TLS" tcp); fi
 [[ -n "$PANEL_PORT" && -n "$TURN_PORT" && -n "$TLS_PORT" ]] || die "Couldn't find free ports. Free some ports and run again."
-for pair in "panel/app:$WANT_PANEL:$PANEL_PORT:tcp" "TURN:$WANT_TURN:$TURN_PORT:tcp" "TURN-TLS:$WANT_TLS:$TLS_PORT:tcp"; do
+for pair in "panel/app (TCP+UDP):$WANT_PANEL:$PANEL_PORT:tcp" "TURN:$WANT_TURN:$TURN_PORT:tcp" "TURN-TLS:$WANT_TLS:$TLS_PORT:tcp"; do
   IFS=: read -r name want got proto <<<"$pair"
   if [[ "$want" != "$got" ]]; then
     echo -e "  ${c_o}!${c_0} $name port $want is used by $(port_owner $proto "$want"); using ${c_o}$got${c_0} instead"
@@ -151,13 +151,13 @@ ok "callmeow.service running"
 
 PORT=$(jq -r '.listen' "$ETC/config.json" | sed 's/.*://')
 if command -v ufw >/dev/null && ufw status | grep -q "Status: active"; then
-  ufw allow "$PORT"/tcp >/dev/null; ufw allow "$TURN_PORT" >/dev/null; ufw allow "$TLS_PORT"/tcp >/dev/null; ufw allow 49160:49999/udp >/dev/null
+  ufw allow "$PORT" >/dev/null; ufw allow "$TURN_PORT" >/dev/null; ufw allow "$TLS_PORT"/tcp >/dev/null; ufw allow 49160:49999/udp >/dev/null
   ok "Firewall ports opened"
 fi
 
 echo
 say "If your provider has its own firewall, open these ports there:"
-echo -e "  ${c_d}TCP $PORT (panel/app), TCP+UDP $TURN_PORT (TURN), TCP $TLS_PORT (TURN-TLS), UDP 49160-49999 (call media)${c_0}"
+echo -e "  ${c_d}TCP $PORT (panel/app), UDP $PORT (group calls), TCP+UDP $TURN_PORT (TURN), TCP $TLS_PORT (TURN-TLS), UDP 49160-49999 (call media)${c_0}"
 echo
 say "${c_g}Installed!${c_0} Open the menu any time with: ${c_o}callmeow${c_0}"
 sleep 1

@@ -26,6 +26,7 @@ The menu sets the panel login, gets an SSL certificate (port 80 is freed for abo
 | Port | Use |
 |---|---|
 | 8443/tcp | app API + panel (changeable) |
+| 8443/udp | group-call media (same number as the app port) |
 | 3478 udp/tcp | TURN |
 | 5349/tcp | TURN over TLS (after SSL) |
 | 49160-49999/udp | media relay |
@@ -62,6 +63,11 @@ A relay is a small server in another country. People there use the relay's addre
 Needs: the relay can reach the main server's app port; people in the main country can reach the relay's TURN port and UDP media ports for calls with people abroad. The panel is never reachable through a relay. Update the app on both sides: older apps can't meet on a relay.
 
 The token holds the TURN secret: keep it private. Removing a relay in the panel cuts off everyone using its address.
+
+## Group calls
+Up to 8 people by default (panel → Settings, 2 to 16). The server forwards everyone's voice and camera (an SFU), so each phone uploads once however many people are in the call, and no phone sees another's address. Start one from the group icon on Home, add people from inside the call; the call stays open while anyone is in it, so the creator or anyone invited can leave and join again from the banner on Home.
+
+Media uses UDP on the app's port number (8443/udp by default): open it in your provider's firewall. Server bandwidth grows with the square of the people: 8 people on video is roughly 8 × 7 × 0.6 Mbit/s ≈ 34 Mbit/s out.
 
 ## Ringtones
 Built-in meows are real cat recordings from Wikimedia Commons, all public domain or CC0:

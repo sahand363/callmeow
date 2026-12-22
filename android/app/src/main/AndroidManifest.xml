@@ -57,6 +57,16 @@
             android:supportsPictureInPicture="false"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
 
+        <activity
+            android:name=".call.RoomActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="app.callmeow.room"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+
         <service
             android:name=".net.MeowService"
             android:exported="false"

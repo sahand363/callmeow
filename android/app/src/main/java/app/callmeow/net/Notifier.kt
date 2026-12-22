@@ -12,6 +12,7 @@ import app.callmeow.MainActivity
 import app.callmeow.R
 import app.callmeow.call.CallActionReceiver
 import app.callmeow.call.CallActivity
+import app.callmeow.call.RoomActivity
 
 object Notifier {
     const val CH_MESSAGES = "messages"
@@ -23,6 +24,7 @@ object Notifier {
     const val ID_SERVICE = 1
     const val ID_CALL = 2
     const val ID_REQUEST = 3
+    const val ID_ROOM = 4
     private const val ID_MISSED_BASE = 100_000
 
     private lateinit var ctx: Context
@@ -205,5 +207,50 @@ object Notifier {
             .setContentIntent(openApp(peer))
             .build()
         notify(ID_MISSED_BASE + peer.toInt(), n)
+    }
+
+    // ---------------------------------------------------------------- group calls (0.7.0)
+
+    private fun roomIntent(accept: Boolean): PendingIntent {
+        val i = Intent(ctx, RoomActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+            if (accept) putExtra(RoomActivity.EXTRA_ACCEPT, true)
+        }
+        return PendingIntent.getActivity(ctx, if (accept) 21 else 20, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    fun incomingRoom(name: String, video: Boolean, silent: Boolean = false) {
+        val decline = PendingIntent.getBroadcast(
+            ctx, 22, Intent(ctx, CallActionReceiver::class.java).setAction(CallActionReceiver.DECLINE_ROOM),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val b = NotificationCompat.Builder(ctx, if (silent) CH_SILENT else CH_CALLS)
+            .setSmallIcon(R.drawable.ic_paw)
+            .setContentTitle(ctx.getString(R.string.group_call_from, name))
+            .setContentText(ctx.getString(if (video) R.string.incoming_group_video else R.string.incoming_group_voice))
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setContentIntent(roomIntent(false))
+            .addAction(0, ctx.getString(R.string.decline), decline)
+            .addAction(0, ctx.getString(R.string.join), roomIntent(true))
+        if (!silent) b.setFullScreenIntent(roomIntent(false), true) else b.setSilent(true)
+        notify(ID_ROOM, b.build())
+    }
+
+    fun cancelRoom() = nm.cancel(ID_ROOM)
+
+    fun missedRoom(name: String) {
+        val n = NotificationCompat.Builder(ctx, CH_MISSED)
+            .setSmallIcon(R.drawable.ic_paw)
+            .setContentTitle(ctx.getString(R.string.missed_group_call))
+            .setContentText(ctx.getString(R.string.missed_group_call_from, name))
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+            .setContentIntent(openApp())
+            .build()
+        notify(ID_ROOM + 1, n)
     }
 }

@@ -176,6 +176,20 @@ func (h *Hub) sendSignal(uid, callID int64, data any) {
 	}
 }
 
+// sendClient sends to one phone, if its socket is still open (safe from any goroutine).
+func (h *Hub) sendClient(c *client, v any) {
+	b, _ := json.Marshal(v)
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if !h.clients[c.uid][c] {
+		return
+	}
+	select {
+	case c.out <- b:
+	default:
+	}
+}
+
 // relayOf is the relay a user is connected through right now ("" when direct or offline).
 func (h *Hub) relayOf(uid int64) string {
 	h.mu.RLock()
@@ -274,7 +288,7 @@ func (c *client) writer() {
 }
 
 func (c *client) reader() {
-	defer func() { hub.remove(c); close(c.out) }()
+	defer func() { hub.remove(c); roomsClientGone(c); close(c.out) }()
 	c.conn.SetReadLimit(256 << 10)
 	_ = c.conn.SetReadDeadline(time.Now().Add(pongWait))
 	c.conn.SetPongHandler(func(string) error { return c.conn.SetReadDeadline(time.Now().Add(pongWait)) })
@@ -319,6 +333,9 @@ func (c *client) handle(ev map[string]any) {
 	switch typ {
 	case "ping":
 		c.reply(map[string]any{"type": "pong", "t": now()})
+
+	case "room_create", "room_invite", "room_join", "room_leave", "room_decline", "room_media", "room_signal":
+		c.handleRoom(typ, ev)
 
 	case "msg_send":
 		to := num(ev["to"])

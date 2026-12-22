@@ -19,6 +19,7 @@ class MeowApp : Application() {
         Prefs.init(this)
         Notifier.init(this)
         CallManager.init(this)
+        app.callmeow.call.RoomManager.init(this)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(a: Activity) { started++ }
             override fun onActivityStopped(a: Activity) { started-- }

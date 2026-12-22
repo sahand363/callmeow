@@ -201,4 +201,26 @@
     <string name="tone_not_audio">این فایل به‌عنوان صدا خونده نشد.</string>
     <string name="tone_recorded">ضبط شد. گوش کن و ذخیره کن.</string>
     <string name="tone_tap_to_record">بزن تا ضبط بشه، تا ۳۰ ثانیه</string>
+    <!-- 0.7.0 group calls -->
+    <string name="group_call">تماس گروهی</string>
+    <string name="call_ended">تماس تموم شد</string>
+    <string name="waiting_for_others">منتظر بقیه…</string>
+    <string name="people_in_call">%1$d نفر از %2$d</string>
+    <string name="add_people">اضافه کردن آدم‌ها</string>
+    <string name="invite">دعوت</string>
+    <string name="invited">دعوت شده</string>
+    <string name="leave">خروج</string>
+    <string name="join">ورود</string>
+    <string name="incoming_group_video">تماس تصویری گروهی</string>
+    <string name="incoming_group_voice">تماس صوتی گروهی</string>
+    <string name="in_call_now">توی تماس: %1$s</string>
+    <string name="group_full_hint">تا %1$d نفر دیگه جا هست.</string>
+    <string name="voice">صوتی</string>
+    <string name="video">تصویری</string>
+    <string name="group_call_from">%1$s · تماس گروهی</string>
+    <string name="missed_group_call">تماس گروهی از دست رفته</string>
+    <string name="missed_group_call_from">از %1$s. اگه هنوز ادامه داره می‌تونی وارد بشی.</string>
+    <string name="new_group_call">تماس گروهی جدید</string>
+    <string name="group_call_going">تماس گروهی با %1$s</string>
+    <string name="join_again">ورود</string>
 </resources>

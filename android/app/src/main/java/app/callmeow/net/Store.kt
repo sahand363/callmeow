@@ -64,6 +64,7 @@ object Store {
                 if (up) {
                     refresh()
                     resendPending()
+                    app.callmeow.call.RoomManager.onReconnect()
                 }
             }
         }
@@ -426,7 +427,10 @@ object Store {
                     f.update { l -> l.map { if (it.ref == ref) it.copy(failed = true) else it } }
                 }
             }
-            else -> if (ev.optString("type").startsWith("call_")) CallManager.onEvent(ev)
+            else -> when {
+                ev.optString("type").startsWith("call_") -> CallManager.onEvent(ev)
+                ev.optString("type").startsWith("room_") -> app.callmeow.call.RoomManager.onEvent(ev)
+            }
         }
     }
 }

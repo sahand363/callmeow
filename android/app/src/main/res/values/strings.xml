@@ -204,4 +204,26 @@
     <string name="tone_not_audio">Couldn\'t read that file as a sound.</string>
     <string name="tone_recorded">Recorded. Play it, then save.</string>
     <string name="tone_tap_to_record">Tap to record, up to 30 seconds</string>
+    <!-- 0.7.0 group calls -->
+    <string name="group_call">Group call</string>
+    <string name="call_ended">Call ended</string>
+    <string name="waiting_for_others">Waiting for others to join…</string>
+    <string name="people_in_call">%1$d of %2$d people</string>
+    <string name="add_people">Add people</string>
+    <string name="invite">Invite</string>
+    <string name="invited">Invited</string>
+    <string name="leave">Leave</string>
+    <string name="join">Join</string>
+    <string name="incoming_group_video">Group video call</string>
+    <string name="incoming_group_voice">Group voice call</string>
+    <string name="in_call_now">In the call: %1$s</string>
+    <string name="group_full_hint">A call holds up to %1$d more people.</string>
+    <string name="voice">Voice</string>
+    <string name="video">Video</string>
+    <string name="group_call_from">%1$s · group call</string>
+    <string name="missed_group_call">Missed group call</string>
+    <string name="missed_group_call_from">From %1$s. You can still join if it\'s going.</string>
+    <string name="new_group_call">New group call</string>
+    <string name="group_call_going">Group call with %1$s</string>
+    <string name="join_again">Join</string>
 </resources>
