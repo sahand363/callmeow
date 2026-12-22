@@ -167,4 +167,23 @@
     <string name="err_quota">You\'ve used this week\'s upload limit. %1$s left, it resets on %2$s. Deleting photos or files you sent this week frees space.</string>
     <string name="err_disk_full">The server is out of disk space. Ask whoever runs it to free some up.</string>
     <string name="err_upload_failed">%1$s didn\'t upload. Check the connection and try again.</string>
+    <!-- 0.5.0 -->
+    <string name="ch_service_desc">Keeps CallMeow connected so calls ring. You can turn this notification off: calls still ring.</string>
+    <string name="ch_in_call">Ongoing call</string>
+    <string name="voice_message">Voice message</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="voice_record">Record a voice message</string>
+    <string name="voice_recording">Recording… tap send</string>
+    <string name="voice_cancel">Discard recording</string>
+    <string name="voice_too_short">Too short to send.</string>
+    <string name="voice_record_failed">Couldn\'t start recording.</string>
+    <string name="voice_need_mic">CallMeow needs the microphone to record voice messages.</string>
+    <string name="voice_busy_in_call">You can\'t record during a call.</string>
+    <string name="buzz_menu">BUZZ!</string>
+    <string name="country_code">Country code</string>
+    <string name="search_country">Search country or code</string>
+    <string name="hide_service_title">Hide the connection notification</string>
+    <string name="hide_service_text">Android needs it to keep calls ringing, but you can turn it off: calls still ring.</string>
+    <string name="hide_service_off">Hidden. Calls still ring.</string>
 </resources>

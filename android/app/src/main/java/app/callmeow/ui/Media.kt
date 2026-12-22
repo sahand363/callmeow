@@ -38,6 +38,14 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.HideImage
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.foundation.layout.height
+import android.net.Uri
+import app.callmeow.net.VoicePlayer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -220,6 +228,25 @@ fun MediaBubble(
                         TimeChip(time, m, mine, Modifier.align(Alignment.BottomEnd))
                     }
                 }
+            } else if (m.kind == "voice" && !expired) {
+                Column(
+                    Modifier
+                        .widthIn(min = 220.dp, max = 290.dp)
+                        .clip(shape)
+                        .background(bg)
+                        .combinedClickable(onClick = {}, onLongClick = { open = true })
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                ) {
+                    if (quoted != null) Quote(quoted, fg)
+                    VoiceRow(m, fg, upProgress, downProgress)
+                    Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                        Text(time, color = fg.copy(alpha = 0.7f), fontSize = 11.sp)
+                        if (mine) {
+                            Spacer(Modifier.width(4.dp))
+                            StatusIcon(m, if (m.read) Color.White else fg.copy(alpha = 0.7f))
+                        }
+                    }
+                }
             } else {
                 Column(
                     Modifier
@@ -248,14 +275,21 @@ fun MediaBubble(
                                         }
                                     }
                                 }
-                                expired -> Icon(if (m.kind == "image") Icons.Rounded.HideImage else Icons.AutoMirrored.Rounded.InsertDriveFile, null, tint = fg.copy(alpha = 0.6f))
+                                expired -> Icon(
+                                    when (m.kind) {
+                                        "image" -> Icons.Rounded.HideImage
+                                        "voice" -> Icons.Rounded.MicOff
+                                        else -> Icons.AutoMirrored.Rounded.InsertDriveFile
+                                    },
+                                    null, tint = fg.copy(alpha = 0.6f),
+                                )
                                 m.kind == "image" -> Icon(Icons.Rounded.Image, null, tint = fg)
                                 else -> Icon(Icons.AutoMirrored.Rounded.InsertDriveFile, null, tint = fg)
                             }
                         }
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f, fill = false)) {
-                            Text(m.body.ifBlank { f?.name.orEmpty() }, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(if (m.kind == "voice") stringResource(R.string.voice_message) else m.body.ifBlank { f?.name.orEmpty() }, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text(
                                 if (expired) stringResource(R.string.file_expired) else DataUsage.format(f?.size ?: 0),
                                 color = fg.copy(alpha = 0.75f), fontSize = 12.sp,
@@ -298,6 +332,75 @@ fun MediaBubble(
         }
     }
     if (askDelete) DeleteDialog({ askDelete = false }, onDelete)
+}
+
+/** Play / pause, a seek bar and the time of a voice message. */
+@Composable
+private fun VoiceRow(m: Msg, fg: Color, upProgress: Float?, downProgress: Float?) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val f = m.file
+    val key = f?.id?.takeIf { it > 0 }?.toString() ?: m.ref.orEmpty()
+    val player by VoicePlayer.state.collectAsState()
+    val current = player.key == key && key.isNotEmpty()
+    val total = if (current && player.durationMs > 0) player.durationMs else (f?.durationMs ?: 0)
+    val pos = if (current) player.positionMs else 0
+    var loading by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(44.dp).clip(CircleShape).background(fg.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
+            val p = upProgress ?: downProgress
+            when {
+                upProgress != null -> {
+                    CircularProgressIndicator(progress = { upProgress }, Modifier.size(40.dp), color = fg, strokeWidth = 3.dp)
+                    IconButton(onClick = { Files.cancel(m.ref) }, Modifier.size(40.dp)) {
+                        Icon(Icons.Rounded.Close, stringResource(R.string.cancel), tint = fg, modifier = Modifier.size(18.dp))
+                    }
+                }
+                p != null || loading -> CircularProgressIndicator(Modifier.size(36.dp), color = fg, strokeWidth = 3.dp)
+                else -> IconButton(
+                    onClick = {
+                        val local = m.localUri?.let { Uri.parse(it).path }?.let { File(it) }?.takeIf { it.exists() }
+                        if (local != null) {
+                            VoicePlayer.toggle(ctx, key, local)
+                        } else if (f != null && f.id > 0) {
+                            loading = true
+                            scope.launch {
+                                val file = Files.fetch(ctx, f)
+                                loading = false
+                                if (file == null) toast(ctx, if (f.id in Files.expired.value) R.string.file_expired else R.string.download_failed)
+                                else VoicePlayer.toggle(ctx, key, file)
+                            }
+                        }
+                    },
+                    modifier = Modifier.size(44.dp),
+                ) {
+                    Icon(
+                        if (current && player.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        stringResource(if (current && player.playing) R.string.pause else R.string.play),
+                        tint = fg,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.width(6.dp))
+        Column(Modifier.weight(1f)) {
+            Slider(
+                value = if (total > 0) (pos.toFloat() / total).coerceIn(0f, 1f) else 0f,
+                onValueChange = { v -> if (current) VoicePlayer.seek(key, v) },
+                enabled = current,
+                colors = SliderDefaults.colors(
+                    thumbColor = fg, activeTrackColor = fg, inactiveTrackColor = fg.copy(alpha = 0.3f),
+                    disabledThumbColor = fg.copy(alpha = 0.7f), disabledActiveTrackColor = fg.copy(alpha = 0.7f),
+                    disabledInactiveTrackColor = fg.copy(alpha = 0.3f),
+                ),
+                modifier = Modifier.height(28.dp),
+            )
+            Text(
+                if (current) VoicePlayer.format(pos) + " / " + VoicePlayer.format(total) else VoicePlayer.format(total),
+                color = fg.copy(alpha = 0.8f), fontSize = 12.sp,
+            )
+        }
+    }
 }
 
 @Composable

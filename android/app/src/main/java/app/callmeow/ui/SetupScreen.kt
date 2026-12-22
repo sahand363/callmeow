@@ -40,7 +40,17 @@ import androidx.compose.ui.unit.sp
 import app.callmeow.R
 import app.callmeow.net.Api
 import app.callmeow.net.ApiError
+import app.callmeow.net.Phones
 import app.callmeow.net.Prefs
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
 import app.callmeow.net.json
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -54,6 +64,11 @@ fun SetupScreen(onDone: () -> Unit) {
     var step by remember { mutableStateOf(if (Prefs.server.isEmpty()) Step.Server else Step.Phone) }
     var server by remember { mutableStateOf(Prefs.server.removePrefix("http://")) }
     var phone by remember { mutableStateOf("") }
+    // the country code: from the SIM / network / phone region, changeable (0.5.0)
+    var region by remember { mutableStateOf(Phones.guessRegion(ctx)) }
+    var pickCountry by remember { mutableStateOf(false) }
+    val cc = Phones.byRegion[region].orEmpty()
+    val fullPhone = Phones.full(phone, cc)
     var name by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     var pass2 by remember { mutableStateOf("") }
@@ -137,12 +152,33 @@ fun SetupScreen(onDone: () -> Unit) {
                 placeholder = { Text("1.2.3.4:8443") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
             )
-            Step.Phone -> OutlinedTextField(
-                phone, { phone = it }, field, shape = shape, singleLine = true,
-                label = { Text(stringResource(R.string.phone_number)) },
-                placeholder = { Text("09121234567") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-            )
+            Step.Phone -> Column(field) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = { pickCountry = true },
+                        shape = shape,
+                        modifier = Modifier.height(56.dp).padding(top = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                    ) {
+                        // phone numbers read left to right, also in Persian
+                        Text("\u2066" + Phones.flag(region) + " +" + cc + "\u2069", fontSize = 16.sp)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedTextField(
+                        phone, { phone = it }, Modifier.weight(1f), shape = shape, singleLine = true,
+                        label = { Text(stringResource(R.string.phone_number)) },
+                        placeholder = { Text(if (cc == "98") "9121234567" else "") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    )
+                }
+                if (phone.filter { it.isDigit() }.length >= 6) {
+                    Text(
+                        "\u2066" + fullPhone + "\u2069",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
+                        modifier = Modifier.padding(top = 6.dp, start = 4.dp),
+                    )
+                }
+            }
             Step.Login -> OutlinedTextField(
                 pass, { pass = it }, field, shape = shape, singleLine = true,
                 label = { Text(stringResource(R.string.password)) },
@@ -175,7 +211,7 @@ fun SetupScreen(onDone: () -> Unit) {
                         label = { Text(stringResource(R.string.sms_code)) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
-                    TextButton(onClick = { go { Api.post("/api/sms", json("phone" to phone)) } }) {
+                    TextButton(onClick = { go { Api.post("/api/sms", json("phone" to fullPhone)) } }) {
                         Text(stringResource(R.string.send_code))
                     }
                 }
@@ -200,7 +236,7 @@ fun SetupScreen(onDone: () -> Unit) {
                             error = ctx.getString(R.string.err_invalid_phone)
                             return@go
                         }
-                        val r = Api.postObj("/api/check", json("phone" to phone))
+                        val r = Api.postObj("/api/check", json("phone" to fullPhone))
                         smsRequired = r.optBoolean("sms_required")
                         step = when {
                             r.optBoolean("exists") -> Step.Login
@@ -212,7 +248,7 @@ fun SetupScreen(onDone: () -> Unit) {
                         }
                     }
                     Step.Login -> go {
-                        saveSession(Api.postObj("/api/login", json("phone" to phone, "password" to pass, "device" to device)))
+                        saveSession(Api.postObj("/api/login", json("phone" to fullPhone, "password" to pass, "device" to device)))
                     }
                     Step.Register -> go {
                         when {
@@ -221,7 +257,7 @@ fun SetupScreen(onDone: () -> Unit) {
                             else -> saveSession(
                                 Api.postObj(
                                     "/api/register",
-                                    json("phone" to phone, "password" to pass, "name" to name, "device" to device, "code" to code),
+                                    json("phone" to fullPhone, "password" to pass, "name" to name, "device" to device, "code" to code),
                                 ),
                             )
                         }
@@ -247,4 +283,48 @@ fun SetupScreen(onDone: () -> Unit) {
         }
         Spacer(Modifier.height(32.dp))
     }
+    if (pickCountry) CountryDialog(onPick = { region = it; pickCountry = false }, onDismiss = { pickCountry = false })
+}
+
+@Composable
+private fun CountryDialog(onPick: (String) -> Unit, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val all = remember { Phones.choices(ctx) }
+    var q by remember { mutableStateOf("") }
+    val shown = remember(q) {
+        val t = q.trim().removePrefix("+").lowercase()
+        if (t.isEmpty()) all
+        else all.filter { (r, c) -> c.startsWith(t) || r.lowercase() == t || Phones.regionName(r).lowercase().contains(t) }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.country_code)) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    q, { q = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text(stringResource(R.string.search_country)) },
+                    shape = RoundedCornerShape(14.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                    items(shown, key = { it.first }) { (r, c) ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { onPick(r) }
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(Phones.flag(r), fontSize = 20.sp)
+                            Spacer(Modifier.width(12.dp))
+                            Text(Phones.regionName(r), Modifier.weight(1f), maxLines = 1)
+                            Text("\u2066+" + c + "\u2069", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
 }

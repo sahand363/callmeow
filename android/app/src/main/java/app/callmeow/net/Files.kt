@@ -141,11 +141,11 @@ object Files {
     }
 
     /** Streams the file to the server, which writes the message and sends it to the friend. */
-    suspend fun upload(ctx: Context, peer: Long, uri: Uri, p: Picked, kind: String, replyTo: Long, ref: String): UploadResult =
+    suspend fun upload(ctx: Context, peer: Long, uri: Uri, p: Picked, kind: String, replyTo: Long, ref: String, durationMs: Long = 0): UploadResult =
         withContext(Dispatchers.IO) {
             uploads.update { it + (ref to 0f) }
-            // keep a copy of our own photos so they don't have to come back down from the server
-            val tee = if (kind == "image") File(ctx.cacheDir, "files/up/$ref") else null
+            // keep a copy of our own photos and voice messages so they don't have to come back down from the server
+            val tee = if (kind == "image" || kind == "voice") File(ctx.cacheDir, "files/up/$ref") else null
             try {
                 val url = (Api.base() + "/api/files").toHttpUrl().newBuilder()
                     .addQueryParameter("to", peer.toString())
@@ -153,6 +153,7 @@ object Files {
                     .addQueryParameter("name", p.name)
                     .addQueryParameter("reply_to", replyTo.toString())
                     .addQueryParameter("ref", ref)
+                    .apply { if (kind == "voice") addQueryParameter("duration_ms", durationMs.toString()) }
                     .build()
                 val body = StreamBody(ctx, uri, p.mime.toMediaTypeOrNull(), p.size, tee) { f -> uploads.update { it + (ref to f) } }
                 val call = http.newCall(Request.Builder().url(url).header("Authorization", "Bearer ${Prefs.token}").post(body).build())

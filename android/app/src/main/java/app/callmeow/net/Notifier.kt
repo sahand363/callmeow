@@ -19,6 +19,7 @@ object Notifier {
     const val CH_SERVICE = "service"
     const val CH_MISSED = "missed"
     const val CH_SILENT = "silent" // muted chats and mute-everything: shows up, makes no sound
+    const val CH_IN_CALL = "in_call" // the "in a call with…" line, kept apart so hiding CH_SERVICE never hides it
     const val ID_SERVICE = 1
     const val ID_CALL = 2
     const val ID_REQUEST = 3
@@ -44,6 +45,12 @@ object Notifier {
             })
             m.createNotificationChannel(NotificationChannel(CH_SERVICE, ctx.getString(R.string.ch_service), NotificationManager.IMPORTANCE_MIN).apply {
                 setShowBadge(false)
+                description = ctx.getString(R.string.ch_service_desc)
+            })
+            m.createNotificationChannel(NotificationChannel(CH_IN_CALL, ctx.getString(R.string.ch_in_call), NotificationManager.IMPORTANCE_LOW).apply {
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
             })
         }
     }
@@ -69,15 +76,43 @@ object Notifier {
             .setContentTitle(ctx.getString(R.string.service_title))
             .setContentText(ctx.getString(R.string.service_text))
             .setOngoing(true)
+            .setSilent(true)
+            .setShowWhen(false)
             .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
             .setContentIntent(openApp())
             .build()
 
+    /** True when the user switched off the background-connection notification (the service keeps running). */
+    fun serviceHidden(): Boolean {
+        if (!nm.areNotificationsEnabled()) return true
+        if (Build.VERSION.SDK_INT < 26) return false
+        val ch = ctx.getSystemService(NotificationManager::class.java).getNotificationChannel(CH_SERVICE) ?: return false
+        return ch.importance == NotificationManager.IMPORTANCE_NONE
+    }
+
+    /** Android's own screen for the background-connection notification, where it can be turned off. */
+    fun serviceSettingsIntent(): Intent =
+        if (Build.VERSION.SDK_INT >= 26) {
+            Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, CH_SERVICE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        } else {
+            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + ctx.packageName))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
     fun inCall(name: String): android.app.Notification =
-        NotificationCompat.Builder(ctx, CH_SERVICE)
+        NotificationCompat.Builder(ctx, CH_IN_CALL)
             .setSmallIcon(R.drawable.ic_paw)
             .setContentTitle(ctx.getString(R.string.in_call_with, name))
             .setOngoing(true)
+            .setSilent(true)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setUsesChronometer(true)
             .setContentIntent(callIntent(false))
             .build()
 
@@ -89,6 +124,7 @@ object Notifier {
         "buzz" -> "\u26A1 BUZZ!"
         "image" -> "\uD83D\uDCF7 " + ctx.getString(R.string.photo)
         "file" -> "\uD83D\uDCCE " + body
+        "voice" -> "\uD83C\uDFA4 " + ctx.getString(R.string.voice_message)
         else -> body
     }
 

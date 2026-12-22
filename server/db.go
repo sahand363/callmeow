@@ -126,6 +126,10 @@ CREATE INDEX IF NOT EXISTS files_created ON files(created_at);
 CREATE INDEX IF NOT EXISTS files_message ON files(message_id)`); err != nil {
 		return err
 	}
+	// 0.5.0: voice messages keep their length
+	if err := addCol("files", "duration_ms", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS mutes (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   peer_id INTEGER NOT NULL DEFAULT 0, -- 0 = everything

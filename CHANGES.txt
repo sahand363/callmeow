@@ -1,0 +1,25 @@
+CallMeow 0.5.0 - changed files only (copy over the repo, same paths)
+
+Release: commit, then publish a GitHub release with tag v0.5.0.
+
+1. Voice messages
+   - Empty message box: the send button becomes a mic. Tap to record, tap send to send, trash to discard. Max 15 min.
+   - Server: /api/files accepts kind=voice for audio files and keeps duration_ms (new column files.duration_ms, added automatically on start).
+2. Country code
+   - Sign-in screen has a country code picker, filled from the SIM / network / phone region. Numbers always go to the server as +<code><number>.
+   - Adding a friend uses your own number's country code.
+3. Background notification
+   - New Settings item "Hide the connection notification" opens Android's settings for that channel; calls still ring when it is off.
+   - The in-call notification has its own channel now, so hiding the connection notification never hides it.
+4. BUZZ
+   - Also in the attach (paperclip) menu, besides the vibrate icon at the top of the chat.
+
+Files:
+  VERSION, server/main.go, android/app/build.gradle.kts   version 0.5.0
+  server/files.go, server/db.go, server/api.go             voice messages
+  server/voice_test.go                                     new test
+  android/.../net/Voice.kt, net/Phones.kt                  new
+  android/.../net/Files.kt, Models.kt, Notifier.kt, Store.kt
+  android/.../ui/ChatScreen.kt, Media.kt, MoreScreens.kt, SetupScreen.kt
+  android/app/src/main/res/values/strings.xml, values-fa/strings.xml
+changes.patch is the same thing as one git diff (git apply changes.patch).

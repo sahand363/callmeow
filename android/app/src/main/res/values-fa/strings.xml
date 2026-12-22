@@ -164,4 +164,23 @@
     <string name="err_quota">سهمیهٔ آپلود این هفته‌ات تموم شده. %1$s مونده و %2$s دوباره پر می‌شه. پاک کردن عکس‌ها یا فایل‌هایی که این هفته فرستادی جا آزاد می‌کنه.</string>
     <string name="err_disk_full">فضای دیسک سرور پر شده. به کسی که سرور رو اداره می‌کنه بگو جا خالی کنه.</string>
     <string name="err_upload_failed">%1$s آپلود نشد. اینترنت رو چک کن و دوباره امتحان کن.</string>
+    <!-- 0.5.0 -->
+    <string name="ch_service_desc">CallMeow رو وصل نگه می‌داره تا تماس‌ها زنگ بخورن. می‌تونی خاموشش کنی: تماس‌ها باز هم زنگ می‌خورن.</string>
+    <string name="ch_in_call">تماس در جریان</string>
+    <string name="voice_message">پیام صوتی</string>
+    <string name="play">پخش</string>
+    <string name="pause">توقف</string>
+    <string name="voice_record">ضبط پیام صوتی</string>
+    <string name="voice_recording">در حال ضبط… بزن روی ارسال</string>
+    <string name="voice_cancel">دور انداختن ضبط</string>
+    <string name="voice_too_short">برای ارسال خیلی کوتاهه.</string>
+    <string name="voice_record_failed">ضبط شروع نشد.</string>
+    <string name="voice_need_mic">برای ضبط پیام صوتی، CallMeow به میکروفون نیاز داره.</string>
+    <string name="voice_busy_in_call">وسط تماس نمی‌شه ضبط کرد.</string>
+    <string name="buzz_menu">BUZZ!</string>
+    <string name="country_code">کد کشور</string>
+    <string name="search_country">جستجوی کشور یا کد</string>
+    <string name="hide_service_title">مخفی کردن نوتیفیکیشن اتصال</string>
+    <string name="hide_service_text">اندروید برای زنگ خوردن تماس‌ها لازمش داره، ولی می‌تونی خاموشش کنی: تماس‌ها باز هم زنگ می‌خورن.</string>
+    <string name="hide_service_off">مخفی شده. تماس‌ها باز هم زنگ می‌خورن.</string>
 </resources>

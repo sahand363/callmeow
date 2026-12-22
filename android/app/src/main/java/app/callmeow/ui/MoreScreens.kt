@@ -32,6 +32,8 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Phone
+import androidx.compose.material.icons.rounded.NotificationsOff
+import app.callmeow.net.Notifier
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
@@ -135,6 +137,16 @@ fun SettingsScreen(back: () -> Unit, activity: MainActivity) {
     var pickLang by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     var batteryNeeded by remember { mutableStateOf(activity.batteryOptimized) }
+    // re-read when coming back from Android's notification settings
+    var serviceHidden by remember { mutableStateOf(Notifier.serviceHidden()) }
+    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycle) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) serviceHidden = Notifier.serviceHidden()
+        }
+        lifecycle.lifecycle.addObserver(obs)
+        onDispose { lifecycle.lifecycle.removeObserver(obs) }
+    }
     val invisible by Store.invisible.collectAsState()
     val usage by DataUsage.totals.collectAsState()
     var confirmReset by remember { mutableStateOf(false) }
@@ -190,6 +202,10 @@ fun SettingsScreen(back: () -> Unit, activity: MainActivity) {
                     batteryNeeded = false
                 }
             }
+            Item(
+                Icons.Rounded.NotificationsOff, stringResource(R.string.hide_service_title),
+                stringResource(if (serviceHidden) R.string.hide_service_off else R.string.hide_service_text),
+            ) { runCatching { ctx.startActivity(Notifier.serviceSettingsIntent()) } }
             Item(Icons.Rounded.Dns, stringResource(R.string.server), Prefs.server.removePrefix("http://").removePrefix("https://"), onClick = null)
             Item(Icons.Rounded.Phone, stringResource(R.string.version), BuildConfig.VERSION_NAME, onClick = null)
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)

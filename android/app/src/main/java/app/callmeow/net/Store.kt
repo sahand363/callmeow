@@ -208,6 +208,48 @@ object Store {
         }
     }
 
+    /** Sends a recorded voice message (a file in our cache), the same way as a photo or file. */
+    fun sendVoice(ctx: android.content.Context, peer: Long, file: java.io.File, durationMs: Long, replyTo: Long = 0) {
+        val uri = android.net.Uri.fromFile(file)
+        val p = Files.Picked(file.name, file.length(), VoiceRecorder.MIME)
+        val lim = Files.limits.value
+        if (lim.weekRemaining >= 0 && p.size > lim.weekRemaining) {
+            Files.errors.tryEmit(Files.UploadError("quota_exceeded", p.name, remaining = lim.weekRemaining, resetsAt = lim.resetsAt))
+            file.delete()
+            return
+        }
+        val ref = UUID.randomUUID().toString()
+        val m = Msg(
+            -System.nanoTime(), Prefs.myId, peer, p.name, replyTo, System.currentTimeMillis(), 0, false, false, ref,
+            kind = "voice", file = FileInfo(0, p.name, p.mime, p.size, durationMs = durationMs), localUri = uri.toString(),
+        )
+        chat(peer).update { it + m }
+        bumpFriend(peer, p.name, m.createdAt, unreadDelta = 0, kind = "voice")
+        scope.launch {
+            when (val r = Files.upload(ctx.applicationContext, peer, uri, p, "voice", replyTo, ref, durationMs)) {
+                is Files.UploadResult.Ok -> {
+                    insert(peer, r.message, ref)
+                    refreshLimits()
+                    file.delete() // the upload left a copy in the file cache under its server id
+                }
+                is Files.UploadResult.Rejected -> {
+                    chat(peer).update { l -> l.filterNot { it.ref == ref } }
+                    Files.errors.tryEmit(r.error)
+                    refreshLimits()
+                    file.delete()
+                }
+                Files.UploadResult.Cancelled -> {
+                    chat(peer).update { l -> l.filterNot { it.ref == ref } }
+                    file.delete()
+                }
+                Files.UploadResult.Failed -> {
+                    chat(peer).update { l -> l.map { if (it.ref == ref) it.copy(failed = true) else it } }
+                    Files.errors.tryEmit(Files.UploadError("upload_failed", p.name))
+                }
+            }
+        }
+    }
+
     private fun refreshLimits() {
         scope.launch { runCatching { Files.limits.value = FileLimits.from(Api.obj("/api/me").optJSONObject("files")) } }
     }
@@ -281,7 +323,7 @@ object Store {
     // ---------------------------------------------------------------- friends
 
     suspend fun addFriend(phone: String): Boolean {
-        val r = Api.postObj("/api/friends/request", json("phone" to phone))
+        val r = Api.postObj("/api/friends/request", json("phone" to Phones.full(phone, Phones.myCode(MeowApp.instance))))
         if (r.optBoolean("friends")) refresh()
         return r.optBoolean("friends")
     }

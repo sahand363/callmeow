@@ -1,0 +1,1249 @@
+diff --git a/VERSION b/VERSION
+index 1d0ba9e..8f0916f 100644
+--- a/VERSION
++++ b/VERSION
+@@ -1 +1 @@
+-0.4.0
++0.5.0
+diff --git a/android/app/build.gradle.kts b/android/app/build.gradle.kts
+index 2b191a9..1607593 100644
+--- a/android/app/build.gradle.kts
++++ b/android/app/build.gradle.kts
+@@ -14,8 +14,8 @@ android {
+         applicationId = "app.callmeow"
+         minSdk = 24
+         targetSdk = 34
+-        versionCode = (System.getenv("VERSION_CODE") ?: "40").toInt()
+-        versionName = System.getenv("VERSION_NAME") ?: "0.4.0"
++        versionCode = (System.getenv("VERSION_CODE") ?: "50").toInt()
++        versionName = System.getenv("VERSION_NAME") ?: "0.5.0"
+         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+     }
+ 
+diff --git a/android/app/src/main/java/app/callmeow/net/Files.kt b/android/app/src/main/java/app/callmeow/net/Files.kt
+index 11c3b91..15fc05b 100644
+--- a/android/app/src/main/java/app/callmeow/net/Files.kt
++++ b/android/app/src/main/java/app/callmeow/net/Files.kt
+@@ -141,11 +141,11 @@ object Files {
+     }
+ 
+     /** Streams the file to the server, which writes the message and sends it to the friend. */
+-    suspend fun upload(ctx: Context, peer: Long, uri: Uri, p: Picked, kind: String, replyTo: Long, ref: String): UploadResult =
++    suspend fun upload(ctx: Context, peer: Long, uri: Uri, p: Picked, kind: String, replyTo: Long, ref: String, durationMs: Long = 0): UploadResult =
+         withContext(Dispatchers.IO) {
+             uploads.update { it + (ref to 0f) }
+-            // keep a copy of our own photos so they don't have to come back down from the server
+-            val tee = if (kind == "image") File(ctx.cacheDir, "files/up/$ref") else null
++            // keep a copy of our own photos and voice messages so they don't have to come back down from the server
++            val tee = if (kind == "image" || kind == "voice") File(ctx.cacheDir, "files/up/$ref") else null
+             try {
+                 val url = (Api.base() + "/api/files").toHttpUrl().newBuilder()
+                     .addQueryParameter("to", peer.toString())
+@@ -153,6 +153,7 @@ object Files {
+                     .addQueryParameter("name", p.name)
+                     .addQueryParameter("reply_to", replyTo.toString())
+                     .addQueryParameter("ref", ref)
++                    .apply { if (kind == "voice") addQueryParameter("duration_ms", durationMs.toString()) }
+                     .build()
+                 val body = StreamBody(ctx, uri, p.mime.toMediaTypeOrNull(), p.size, tee) { f -> uploads.update { it + (ref to f) } }
+                 val call = http.newCall(Request.Builder().url(url).header("Authorization", "Bearer ${Prefs.token}").post(body).build())
+diff --git a/android/app/src/main/java/app/callmeow/net/Models.kt b/android/app/src/main/java/app/callmeow/net/Models.kt
+index 42aa45a..f8088c1 100644
+--- a/android/app/src/main/java/app/callmeow/net/Models.kt
++++ b/android/app/src/main/java/app/callmeow/net/Models.kt
+@@ -60,13 +60,13 @@ data class Msg(
+     val read: Boolean,
+     val ref: String? = null,
+     val failed: Boolean = false,
+-    val kind: String = "text", // text | sticker | buzz | image | file
+-    val file: FileInfo? = null, // image and file messages; body is the file name
++    val kind: String = "text", // text | sticker | buzz | image | file | voice
++    val file: FileInfo? = null, // image, file and voice messages; body is the file name
+     val localUri: String? = null, // our own photo/file while it uploads
+ ) {
+     val pending: Boolean get() = id < 0
+     val isText: Boolean get() = kind == "text"
+-    val isMedia: Boolean get() = kind == "image" || kind == "file"
++    val isMedia: Boolean get() = kind == "image" || kind == "file" || kind == "voice"
+ 
+     companion object {
+         fun from(o: JSONObject) = Msg(
+@@ -86,13 +86,20 @@ data class Msg(
+ }
+ 
+ /** A photo or file kept on the server. expired = deleted after the retention period. */
+-data class FileInfo(val id: Long, val name: String, val mime: String, val size: Long, val expired: Boolean = false) {
++data class FileInfo(
++    val id: Long,
++    val name: String,
++    val mime: String,
++    val size: Long,
++    val expired: Boolean = false,
++    val durationMs: Long = 0, // voice messages
++) {
+     val isImage: Boolean get() = mime.startsWith("image/")
+ 
+     companion object {
+         fun from(o: JSONObject) = FileInfo(
+             o.optLong("id"), o.optString("name"), o.optString("mime", "application/octet-stream"),
+-            o.optLong("size"), o.optBoolean("expired"),
++            o.optLong("size"), o.optBoolean("expired"), o.optLong("duration_ms"),
+         )
+     }
+ }
+diff --git a/android/app/src/main/java/app/callmeow/net/Notifier.kt b/android/app/src/main/java/app/callmeow/net/Notifier.kt
+index 36df58a..0433fd7 100644
+--- a/android/app/src/main/java/app/callmeow/net/Notifier.kt
++++ b/android/app/src/main/java/app/callmeow/net/Notifier.kt
+@@ -19,6 +19,7 @@ object Notifier {
+     const val CH_SERVICE = "service"
+     const val CH_MISSED = "missed"
+     const val CH_SILENT = "silent" // muted chats and mute-everything: shows up, makes no sound
++    const val CH_IN_CALL = "in_call" // the "in a call with…" line, kept apart so hiding CH_SERVICE never hides it
+     const val ID_SERVICE = 1
+     const val ID_CALL = 2
+     const val ID_REQUEST = 3
+@@ -44,6 +45,12 @@ object Notifier {
+             })
+             m.createNotificationChannel(NotificationChannel(CH_SERVICE, ctx.getString(R.string.ch_service), NotificationManager.IMPORTANCE_MIN).apply {
+                 setShowBadge(false)
++                description = ctx.getString(R.string.ch_service_desc)
++            })
++            m.createNotificationChannel(NotificationChannel(CH_IN_CALL, ctx.getString(R.string.ch_in_call), NotificationManager.IMPORTANCE_LOW).apply {
++                setShowBadge(false)
++                setSound(null, null)
++                enableVibration(false)
+             })
+         }
+     }
+@@ -69,15 +76,43 @@ object Notifier {
+             .setContentTitle(ctx.getString(R.string.service_title))
+             .setContentText(ctx.getString(R.string.service_text))
+             .setOngoing(true)
++            .setSilent(true)
++            .setShowWhen(false)
+             .setPriority(NotificationCompat.PRIORITY_MIN)
++            .setCategory(NotificationCompat.CATEGORY_SERVICE)
++            .setVisibility(NotificationCompat.VISIBILITY_SECRET)
++            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
+             .setContentIntent(openApp())
+             .build()
+ 
++    /** True when the user switched off the background-connection notification (the service keeps running). */
++    fun serviceHidden(): Boolean {
++        if (!nm.areNotificationsEnabled()) return true
++        if (Build.VERSION.SDK_INT < 26) return false
++        val ch = ctx.getSystemService(NotificationManager::class.java).getNotificationChannel(CH_SERVICE) ?: return false
++        return ch.importance == NotificationManager.IMPORTANCE_NONE
++    }
++
++    /** Android's own screen for the background-connection notification, where it can be turned off. */
++    fun serviceSettingsIntent(): Intent =
++        if (Build.VERSION.SDK_INT >= 26) {
++            Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
++                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
++                .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, CH_SERVICE)
++                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++        } else {
++            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + ctx.packageName))
++                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++        }
++
+     fun inCall(name: String): android.app.Notification =
+-        NotificationCompat.Builder(ctx, CH_SERVICE)
++        NotificationCompat.Builder(ctx, CH_IN_CALL)
+             .setSmallIcon(R.drawable.ic_paw)
+             .setContentTitle(ctx.getString(R.string.in_call_with, name))
+             .setOngoing(true)
++            .setSilent(true)
++            .setCategory(NotificationCompat.CATEGORY_CALL)
++            .setUsesChronometer(true)
+             .setContentIntent(callIntent(false))
+             .build()
+ 
+@@ -89,6 +124,7 @@ object Notifier {
+         "buzz" -> "\u26A1 BUZZ!"
+         "image" -> "\uD83D\uDCF7 " + ctx.getString(R.string.photo)
+         "file" -> "\uD83D\uDCCE " + body
++        "voice" -> "\uD83C\uDFA4 " + ctx.getString(R.string.voice_message)
+         else -> body
+     }
+ 
+diff --git a/android/app/src/main/java/app/callmeow/net/Phones.kt b/android/app/src/main/java/app/callmeow/net/Phones.kt
+new file mode 100644
+index 0000000..781cbc1
+--- /dev/null
++++ b/android/app/src/main/java/app/callmeow/net/Phones.kt
+@@ -0,0 +1,88 @@
++package app.callmeow.net
++
++import android.content.Context
++import android.telephony.TelephonyManager
++import java.util.Locale
++
++/**
++ * Phone numbers in full international form (+<country code><number>), so the server never
++ * has to guess a country. The country code comes from the SIM, then the network, then the
++ * phone's region (0.5.0); before this every number typed with a leading 0 got +98.
++ */
++object Phones {
++    // ISO region -> calling code, from libphonenumber's metadata
++    private const val TABLE =
++        "AC247,AD376,AE971,AF93,AG1,AI1,AL355,AM374,AO244,AR54,AS1,AT43,AU61,AW297,AX358,AZ994,BA387,BB1," +
++        "BD880,BE32,BF226,BG359,BH973,BI257,BJ229,BL590,BM1,BN673,BO591,BQ599,BR55,BS1,BT975,BW267,BY375," +
++        "BZ501,CA1,CC61,CD243,CF236,CG242,CH41,CI225,CK682,CL56,CM237,CN86,CO57,CR506,CU53,CV238,CW599,CX61," +
++        "CY357,CZ420,DE49,DJ253,DK45,DM1,DO1,DZ213,EC593,EE372,EG20,EH212,ER291,ES34,ET251,FI358,FJ679,FK500," +
++        "FM691,FO298,FR33,GA241,GB44,GD1,GE995,GF594,GG44,GH233,GI350,GL299,GM220,GN224,GP590,GQ240,GR30," +
++        "GT502,GU1,GW245,GY592,HK852,HN504,HR385,HT509,HU36,ID62,IE353,IL972,IM44,IN91,IO246,IQ964,IR98," +
++        "IS354,IT39,JE44,JM1,JO962,JP81,KE254,KG996,KH855,KI686,KM269,KN1,KP850,KR82,KW965,KY1,KZ7,LA856," +
++        "LB961,LC1,LI423,LK94,LR231,LS266,LT370,LU352,LV371,LY218,MA212,MC377,MD373,ME382,MF590,MG261,MH692," +
++        "MK389,ML223,MM95,MN976,MO853,MP1,MQ596,MR222,MS1,MT356,MU230,MV960,MW265,MX52,MY60,MZ258,NA264," +
++        "NC687,NE227,NF672,NG234,NI505,NL31,NO47,NP977,NR674,NU683,NZ64,OM968,PA507,PE51,PF689,PG675,PH63," +
++        "PK92,PL48,PM508,PR1,PS970,PT351,PW680,PY595,QA974,RE262,RO40,RS381,RU7,RW250,SA966,SB677,SC248," +
++        "SD249,SE46,SG65,SH290,SI386,SJ47,SK421,SL232,SM378,SN221,SO252,SR597,SS211,ST239,SV503,SX1,SY963," +
++        "SZ268,TA290,TC1,TD235,TG228,TH66,TJ992,TK690,TL670,TM993,TN216,TO676,TR90,TT1,TV688,TW886,TZ255," +
++        "UA380,UG256,US1,UY598,UZ998,VA39,VC1,VE58,VG1,VI1,VN84,VU678,WF681,WS685,XK383,YE967,YT262,ZA27," +
++        "ZM260,ZW263,"
++
++    val byRegion: Map<String, String> by lazy {
++        TABLE.split(',').filter { it.length > 2 }.associate { it.take(2) to it.drop(2) }
++    }
++
++    /** Every calling code, longest first, to find the code at the start of a full number. */
++    private val codes: List<String> by lazy { byRegion.values.toSet().sortedByDescending { it.length } }
++
++    /** A short list for the picker: one region per code, the phone's own first. */
++    fun choices(ctx: Context): List<Pair<String, String>> {
++        val mine = guessRegion(ctx)
++        return byRegion.entries
++            .map { it.key to it.value }
++            .sortedWith(compareBy({ it.first != mine }, { Locale("", it.first).displayCountry }))
++    }
++
++    fun regionName(region: String): String = Locale("", region).displayCountry.ifBlank { region }
++
++    /** Flag emoji for a two-letter region. */
++    fun flag(region: String): String =
++        if (region.length != 2) "" else region.uppercase().map { String(Character.toChars(0x1F1E6 + (it - 'A'))) }.joinToString("")
++
++    fun guessRegion(ctx: Context): String {
++        val tm = ctx.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
++        val candidates = listOfNotNull(
++            runCatching { tm?.simCountryIso }.getOrNull(),
++            runCatching { tm?.networkCountryIso }.getOrNull(),
++            Locale.getDefault().country,
++        )
++        return candidates.map { it.uppercase() }.firstOrNull { it in byRegion } ?: "US"
++    }
++
++    /** The calling code at the start of a full number (+98912... -> 98), or null. */
++    fun codeOf(full: String): String? {
++        val d = full.removePrefix("+")
++        if (!full.startsWith("+")) return null
++        return codes.firstOrNull { d.startsWith(it) }
++    }
++
++    /**
++     * What the user typed, as +<code><number>:
++     * "+1 312..." and "00 1 312..." keep their own code; "0912..." drops the trunk 0;
++     * a number that already starts with the code and is long enough isn't given it twice.
++     */
++    fun full(input: String, code: String): String {
++        val t = input.trim()
++        val digits = t.filter { it.isDigit() }
++        if (t.startsWith("+")) return "+$digits"
++        if (digits.startsWith("00")) return "+" + digits.drop(2)
++        if (code.isEmpty()) return digits
++        var national = digits
++        if (national.startsWith("0") && code != "39") national = national.trimStart('0')
++        else if (national.startsWith(code) && digits.length >= 11 && digits.length - code.length >= 9) national = national.drop(code.length)
++        return "+$code$national"
++    }
++
++    /** The code to use for numbers this user types later (adding friends): their own number's. */
++    fun myCode(ctx: Context): String = codeOf(Prefs.myPhone) ?: byRegion[guessRegion(ctx)] ?: ""
++}
+diff --git a/android/app/src/main/java/app/callmeow/net/Store.kt b/android/app/src/main/java/app/callmeow/net/Store.kt
+index ec675ea..9f2eaf0 100644
+--- a/android/app/src/main/java/app/callmeow/net/Store.kt
++++ b/android/app/src/main/java/app/callmeow/net/Store.kt
+@@ -208,6 +208,48 @@ object Store {
+         }
+     }
+ 
++    /** Sends a recorded voice message (a file in our cache), the same way as a photo or file. */
++    fun sendVoice(ctx: android.content.Context, peer: Long, file: java.io.File, durationMs: Long, replyTo: Long = 0) {
++        val uri = android.net.Uri.fromFile(file)
++        val p = Files.Picked(file.name, file.length(), VoiceRecorder.MIME)
++        val lim = Files.limits.value
++        if (lim.weekRemaining >= 0 && p.size > lim.weekRemaining) {
++            Files.errors.tryEmit(Files.UploadError("quota_exceeded", p.name, remaining = lim.weekRemaining, resetsAt = lim.resetsAt))
++            file.delete()
++            return
++        }
++        val ref = UUID.randomUUID().toString()
++        val m = Msg(
++            -System.nanoTime(), Prefs.myId, peer, p.name, replyTo, System.currentTimeMillis(), 0, false, false, ref,
++            kind = "voice", file = FileInfo(0, p.name, p.mime, p.size, durationMs = durationMs), localUri = uri.toString(),
++        )
++        chat(peer).update { it + m }
++        bumpFriend(peer, p.name, m.createdAt, unreadDelta = 0, kind = "voice")
++        scope.launch {
++            when (val r = Files.upload(ctx.applicationContext, peer, uri, p, "voice", replyTo, ref, durationMs)) {
++                is Files.UploadResult.Ok -> {
++                    insert(peer, r.message, ref)
++                    refreshLimits()
++                    file.delete() // the upload left a copy in the file cache under its server id
++                }
++                is Files.UploadResult.Rejected -> {
++                    chat(peer).update { l -> l.filterNot { it.ref == ref } }
++                    Files.errors.tryEmit(r.error)
++                    refreshLimits()
++                    file.delete()
++                }
++                Files.UploadResult.Cancelled -> {
++                    chat(peer).update { l -> l.filterNot { it.ref == ref } }
++                    file.delete()
++                }
++                Files.UploadResult.Failed -> {
++                    chat(peer).update { l -> l.map { if (it.ref == ref) it.copy(failed = true) else it } }
++                    Files.errors.tryEmit(Files.UploadError("upload_failed", p.name))
++                }
++            }
++        }
++    }
++
+     private fun refreshLimits() {
+         scope.launch { runCatching { Files.limits.value = FileLimits.from(Api.obj("/api/me").optJSONObject("files")) } }
+     }
+@@ -281,7 +323,7 @@ object Store {
+     // ---------------------------------------------------------------- friends
+ 
+     suspend fun addFriend(phone: String): Boolean {
+-        val r = Api.postObj("/api/friends/request", json("phone" to phone))
++        val r = Api.postObj("/api/friends/request", json("phone" to Phones.full(phone, Phones.myCode(MeowApp.instance))))
+         if (r.optBoolean("friends")) refresh()
+         return r.optBoolean("friends")
+     }
+diff --git a/android/app/src/main/java/app/callmeow/net/Voice.kt b/android/app/src/main/java/app/callmeow/net/Voice.kt
+new file mode 100644
+index 0000000..c278ee5
+--- /dev/null
++++ b/android/app/src/main/java/app/callmeow/net/Voice.kt
+@@ -0,0 +1,184 @@
++package app.callmeow.net
++
++import android.content.Context
++import android.media.AudioAttributes
++import android.media.MediaPlayer
++import android.media.MediaRecorder
++import android.net.Uri
++import android.os.Build
++import android.os.SystemClock
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.Job
++import kotlinx.coroutines.SupervisorJob
++import kotlinx.coroutines.delay
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.isActive
++import kotlinx.coroutines.launch
++import java.io.File
++
++/** Records voice messages: AAC in an .m4a, small enough to send over a slow line (0.5.0). */
++object VoiceRecorder {
++    const val MIME = "audio/mp4"
++    const val MAX_MS = 15 * 60 * 1000L // 15 minutes per message
++    private const val MIN_MS = 700L // shorter than this is a slip of the finger
++
++    private var recorder: MediaRecorder? = null
++    private var file: File? = null
++    private var startedAt = 0L
++
++    /** Recording length so far, or -1 when not recording. */
++    val elapsed = MutableStateFlow(-1L)
++    /** Loudness 0..1 for the little level meter. */
++    val level = MutableStateFlow(0f)
++    private var ticker: Job? = null
++    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
++
++    val recording: Boolean get() = recorder != null
++
++    fun start(ctx: Context): Boolean {
++        if (recorder != null) return true
++        VoicePlayer.stop()
++        val dir = File(ctx.cacheDir, "voice").apply { mkdirs() }
++        val f = File(dir, "voice_${System.currentTimeMillis()}.m4a")
++        val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else @Suppress("DEPRECATION") MediaRecorder()
++        return try {
++            r.setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
++            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
++            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
++            r.setAudioChannels(1)
++            r.setAudioSamplingRate(44100)
++            r.setAudioEncodingBitRate(48_000)
++            r.setMaxDuration(MAX_MS.toInt())
++            r.setOutputFile(f.absolutePath)
++            r.prepare()
++            r.start()
++            recorder = r
++            file = f
++            startedAt = SystemClock.elapsedRealtime()
++            elapsed.value = 0
++            ticker = scope.launch {
++                while (isActive && recorder != null) {
++                    val e = SystemClock.elapsedRealtime() - startedAt
++                    elapsed.value = e
++                    level.value = runCatching { (recorder?.maxAmplitude ?: 0) / 32767f }.getOrDefault(0f).coerceIn(0f, 1f)
++                    delay(100)
++                }
++            }
++            true
++        } catch (e: Exception) {
++            runCatching { r.release() }
++            f.delete()
++            false
++        }
++    }
++
++    /** Stops and returns the file and its length, or null when it was too short or failed. */
++    fun finish(): Pair<File, Long>? {
++        val r = recorder ?: return null
++        val f = file
++        val ms = SystemClock.elapsedRealtime() - startedAt
++        val ok = runCatching { r.stop() }.isSuccess
++        cleanup(r)
++        if (!ok || f == null || ms < MIN_MS || f.length() == 0L) {
++            f?.delete()
++            return null
++        }
++        return f to ms.coerceAtMost(MAX_MS)
++    }
++
++    fun cancel() {
++        val r = recorder ?: return
++        runCatching { r.stop() }
++        cleanup(r)
++        file?.delete()
++    }
++
++    private fun cleanup(r: MediaRecorder) {
++        runCatching { r.release() }
++        recorder = null
++        ticker?.cancel()
++        ticker = null
++        elapsed.value = -1
++        level.value = 0f
++    }
++}
++
++/** Plays one voice message at a time. */
++object VoicePlayer {
++    data class State(val key: String = "", val playing: Boolean = false, val positionMs: Long = 0, val durationMs: Long = 0)
++
++    val state = MutableStateFlow(State())
++    private var player: MediaPlayer? = null
++    private var ticker: Job? = null
++    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
++
++    /** Starts [key] (a message's ref or id) from [file], or pauses / resumes it when it is the current one. */
++    fun toggle(ctx: Context, key: String, file: File) {
++        val p = player
++        val s = state.value
++        if (p != null && s.key == key) {
++            if (p.isPlaying) {
++                p.pause()
++                state.value = s.copy(playing = false)
++            } else {
++                p.start()
++                state.value = s.copy(playing = true)
++                tick()
++            }
++            return
++        }
++        stop()
++        val mp = MediaPlayer()
++        try {
++            mp.setAudioAttributes(
++                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
++            )
++            mp.setDataSource(ctx, Uri.fromFile(file))
++            mp.setOnCompletionListener { stop() }
++            mp.setOnErrorListener { _, _, _ -> stop(); true }
++            mp.prepare()
++            mp.start()
++            player = mp
++            state.value = State(key, true, 0, mp.duration.toLong().coerceAtLeast(0))
++            tick()
++        } catch (e: Exception) {
++            runCatching { mp.release() }
++            state.value = State()
++        }
++    }
++
++    fun seek(key: String, fraction: Float) {
++        val p = player ?: return
++        if (state.value.key != key) return
++        val to = (fraction.coerceIn(0f, 1f) * p.duration).toInt()
++        p.seekTo(to)
++        state.value = state.value.copy(positionMs = to.toLong())
++    }
++
++    fun stop() {
++        ticker?.cancel()
++        ticker = null
++        player?.let { runCatching { it.stop() }; runCatching { it.release() } }
++        player = null
++        state.value = State()
++    }
++
++    private fun tick() {
++        ticker?.cancel()
++        ticker = scope.launch {
++            while (isActive) {
++                val p = player ?: break
++                val playing = runCatching { p.isPlaying }.getOrDefault(false)
++                state.value = state.value.copy(positionMs = runCatching { p.currentPosition.toLong() }.getOrDefault(0), playing = playing)
++                if (!playing) break
++                delay(100)
++            }
++        }
++    }
++
++    fun format(ms: Long): String {
++        val s = (ms / 1000).coerceAtLeast(0)
++        return "%d:%02d".format(s / 60, s % 60)
++    }
++}
+diff --git a/android/app/src/main/java/app/callmeow/ui/ChatScreen.kt b/android/app/src/main/java/app/callmeow/ui/ChatScreen.kt
+index b310691..e7288e5 100644
+--- a/android/app/src/main/java/app/callmeow/ui/ChatScreen.kt
++++ b/android/app/src/main/java/app/callmeow/ui/ChatScreen.kt
+@@ -97,6 +97,14 @@ import androidx.compose.ui.unit.IntOffset
+ import app.callmeow.net.Prefs
+ import app.callmeow.net.Store
+ import app.callmeow.net.User
++import app.callmeow.net.VoicePlayer
++import app.callmeow.net.VoiceRecorder
++import app.callmeow.call.CallManager
++import app.callmeow.call.CallState
++import android.Manifest
++import android.content.pm.PackageManager
++import androidx.core.content.ContextCompat
++import androidx.compose.material.icons.rounded.Mic
+ import kotlinx.coroutines.delay
+ import kotlinx.coroutines.launch
+ 
+@@ -133,6 +141,34 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
+         uris.take(10).forEach { Store.sendFile(ctx, peer, it, asPhoto = false, replyTo = replyTo?.id ?: 0) }
+         if (uris.isNotEmpty()) replyTo = null
+     }
++    val recElapsed by VoiceRecorder.elapsed.collectAsState()
++    val recLevel by VoiceRecorder.level.collectAsState()
++    val recording = recElapsed >= 0
++    fun startRecording() {
++        if (CallManager.ui.value.state != CallState.Idle) {
++            Toast.makeText(ctx, R.string.voice_busy_in_call, Toast.LENGTH_SHORT).show()
++            return
++        }
++        keyboard?.hide()
++        panel = false
++        if (!VoiceRecorder.start(ctx)) Toast.makeText(ctx, R.string.voice_record_failed, Toast.LENGTH_SHORT).show()
++    }
++    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
++        if (granted) startRecording() else Toast.makeText(ctx, R.string.voice_need_mic, Toast.LENGTH_LONG).show()
++    }
++    fun sendRecording() {
++        val r = VoiceRecorder.finish()
++        if (r == null) {
++            Toast.makeText(ctx, R.string.voice_too_short, Toast.LENGTH_SHORT).show()
++            return
++        }
++        Store.sendVoice(ctx, peer, r.first, r.second, replyTo?.id ?: 0)
++        replyTo = null
++    }
++    // a recording reaching the 15 minute cap is sent as it is
++    LaunchedEffect(recElapsed >= VoiceRecorder.MAX_MS) { if (recElapsed >= VoiceRecorder.MAX_MS) sendRecording() }
++    // leaving the chat throws away an unsent recording and stops playback
++    DisposableEffect(peer) { onDispose { VoiceRecorder.cancel(); VoicePlayer.stop() } }
+     LaunchedEffect(peer) {
+         Files.errors.collect { e ->
+             if (e.code == "upload_failed") Toast.makeText(ctx, ctx.getString(R.string.err_upload_failed, e.name), Toast.LENGTH_LONG).show()
+@@ -329,9 +365,41 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
+                             leadingIcon = { Icon(Icons.AutoMirrored.Rounded.InsertDriveFile, null) },
+                             onClick = { attachMenu = false; pickFiles.launch("*/*") },
+                         )
++                        DropdownMenuItem(
++                            text = { Text(stringResource(R.string.buzz_menu)) },
++                            leadingIcon = { Icon(Icons.Rounded.Vibration, null) },
++                            onClick = { attachMenu = false; Store.buzz(peer) },
++                        )
+                     }
+                 }
+-                TextField(
++                if (recording) {
++                    Row(
++                        Modifier
++                            .weight(1f)
++                            .height(56.dp)
++                            .clip(RoundedCornerShape(24.dp))
++                            .background(MaterialTheme.colorScheme.background)
++                            .padding(start = 6.dp, end = 14.dp),
++                        verticalAlignment = Alignment.CenterVertically,
++                    ) {
++                        IconButton(onClick = { VoiceRecorder.cancel() }) {
++                            Icon(Icons.Rounded.Delete, stringResource(R.string.voice_cancel), tint = Berry)
++                        }
++                        Box(
++                            Modifier
++                                .size((10 + 8 * recLevel).dp)
++                                .clip(CircleShape)
++                                .background(Berry),
++                        )
++                        Spacer(Modifier.width(10.dp))
++                        Text(VoicePlayer.format(recElapsed), fontSize = 16.sp, fontWeight = FontWeight.Medium)
++                        Spacer(Modifier.width(10.dp))
++                        Text(
++                            stringResource(R.string.voice_recording), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
++                            color = MaterialTheme.colorScheme.onSurfaceVariant,
++                        )
++                    }
++                } else TextField(
+                     value = text,
+                     onValueChange = {
+                         text = it
+@@ -356,18 +424,37 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
+                         .padding(bottom = 4.dp)
+                         .size(48.dp)
+                         .clip(CircleShape)
+-                        .background(if (text.isBlank()) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary)
++                        .background(if (text.isBlank() && editing != null) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary)
+                         .combinedClickableCompat {
+                             val e = editing
+-                            if (text.isBlank()) return@combinedClickableCompat
+-                            if (e != null) Store.edit(e, text) else Store.sendText(peer, text, replyTo?.id ?: 0)
+-                            text = ""
+-                            editing = null
+-                            replyTo = null
++                            when {
++                                recording -> sendRecording()
++                                text.isBlank() && e == null -> {
++                                    // empty box: the button records a voice message
++                                    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startRecording()
++                                    else askMic.launch(Manifest.permission.RECORD_AUDIO)
++                                }
++                                text.isBlank() -> Unit
++                                else -> {
++                                    if (e != null) Store.edit(e, text) else Store.sendText(peer, text, replyTo?.id ?: 0)
++                                    text = ""
++                                    editing = null
++                                    replyTo = null
++                                }
++                            }
+                         },
+                     contentAlignment = Alignment.Center,
+                 ) {
+-                    Icon(if (editing != null) Icons.Rounded.Done else Icons.AutoMirrored.Rounded.Send, stringResource(R.string.send), tint = Color.White)
++                    val micMode = !recording && text.isBlank() && editing == null
++                    Icon(
++                        when {
++                            editing != null -> Icons.Rounded.Done
++                            micMode -> Icons.Rounded.Mic
++                            else -> Icons.AutoMirrored.Rounded.Send
++                        },
++                        stringResource(if (micMode) R.string.voice_record else R.string.send),
++                        tint = Color.White,
++                    )
+                 }
+             }
+             if (panel) {
+diff --git a/android/app/src/main/java/app/callmeow/ui/Media.kt b/android/app/src/main/java/app/callmeow/ui/Media.kt
+index 9bcf6f8..c56f77d 100644
+--- a/android/app/src/main/java/app/callmeow/ui/Media.kt
++++ b/android/app/src/main/java/app/callmeow/ui/Media.kt
+@@ -38,6 +38,14 @@ import androidx.compose.material.icons.rounded.ErrorOutline
+ import androidx.compose.material.icons.rounded.HideImage
+ import androidx.compose.material.icons.rounded.Image
+ import androidx.compose.material.icons.rounded.Schedule
++import androidx.compose.material.icons.rounded.MicOff
++import androidx.compose.material.icons.rounded.Pause
++import androidx.compose.material.icons.rounded.PlayArrow
++import androidx.compose.material3.Slider
++import androidx.compose.material3.SliderDefaults
++import androidx.compose.foundation.layout.height
++import android.net.Uri
++import app.callmeow.net.VoicePlayer
+ import androidx.compose.material3.AlertDialog
+ import androidx.compose.material3.CircularProgressIndicator
+ import androidx.compose.material3.DropdownMenu
+@@ -220,6 +228,25 @@ fun MediaBubble(
+                         TimeChip(time, m, mine, Modifier.align(Alignment.BottomEnd))
+                     }
+                 }
++            } else if (m.kind == "voice" && !expired) {
++                Column(
++                    Modifier
++                        .widthIn(min = 220.dp, max = 290.dp)
++                        .clip(shape)
++                        .background(bg)
++                        .combinedClickable(onClick = {}, onLongClick = { open = true })
++                        .padding(horizontal = 8.dp, vertical = 6.dp),
++                ) {
++                    if (quoted != null) Quote(quoted, fg)
++                    VoiceRow(m, fg, upProgress, downProgress)
++                    Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
++                        Text(time, color = fg.copy(alpha = 0.7f), fontSize = 11.sp)
++                        if (mine) {
++                            Spacer(Modifier.width(4.dp))
++                            StatusIcon(m, if (m.read) Color.White else fg.copy(alpha = 0.7f))
++                        }
++                    }
++                }
+             } else {
+                 Column(
+                     Modifier
+@@ -248,14 +275,21 @@ fun MediaBubble(
+                                         }
+                                     }
+                                 }
+-                                expired -> Icon(if (m.kind == "image") Icons.Rounded.HideImage else Icons.AutoMirrored.Rounded.InsertDriveFile, null, tint = fg.copy(alpha = 0.6f))
++                                expired -> Icon(
++                                    when (m.kind) {
++                                        "image" -> Icons.Rounded.HideImage
++                                        "voice" -> Icons.Rounded.MicOff
++                                        else -> Icons.AutoMirrored.Rounded.InsertDriveFile
++                                    },
++                                    null, tint = fg.copy(alpha = 0.6f),
++                                )
+                                 m.kind == "image" -> Icon(Icons.Rounded.Image, null, tint = fg)
+                                 else -> Icon(Icons.AutoMirrored.Rounded.InsertDriveFile, null, tint = fg)
+                             }
+                         }
+                         Spacer(Modifier.width(10.dp))
+                         Column(Modifier.weight(1f, fill = false)) {
+-                            Text(m.body.ifBlank { f?.name.orEmpty() }, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
++                            Text(if (m.kind == "voice") stringResource(R.string.voice_message) else m.body.ifBlank { f?.name.orEmpty() }, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                             Text(
+                                 if (expired) stringResource(R.string.file_expired) else DataUsage.format(f?.size ?: 0),
+                                 color = fg.copy(alpha = 0.75f), fontSize = 12.sp,
+@@ -300,6 +334,75 @@ fun MediaBubble(
+     if (askDelete) DeleteDialog({ askDelete = false }, onDelete)
+ }
+ 
++/** Play / pause, a seek bar and the time of a voice message. */
++@Composable
++private fun VoiceRow(m: Msg, fg: Color, upProgress: Float?, downProgress: Float?) {
++    val ctx = LocalContext.current
++    val scope = rememberCoroutineScope()
++    val f = m.file
++    val key = f?.id?.takeIf { it > 0 }?.toString() ?: m.ref.orEmpty()
++    val player by VoicePlayer.state.collectAsState()
++    val current = player.key == key && key.isNotEmpty()
++    val total = if (current && player.durationMs > 0) player.durationMs else (f?.durationMs ?: 0)
++    val pos = if (current) player.positionMs else 0
++    var loading by remember { mutableStateOf(false) }
++    Row(verticalAlignment = Alignment.CenterVertically) {
++        Box(Modifier.size(44.dp).clip(CircleShape).background(fg.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) {
++            val p = upProgress ?: downProgress
++            when {
++                upProgress != null -> {
++                    CircularProgressIndicator(progress = { upProgress }, Modifier.size(40.dp), color = fg, strokeWidth = 3.dp)
++                    IconButton(onClick = { Files.cancel(m.ref) }, Modifier.size(40.dp)) {
++                        Icon(Icons.Rounded.Close, stringResource(R.string.cancel), tint = fg, modifier = Modifier.size(18.dp))
++                    }
++                }
++                p != null || loading -> CircularProgressIndicator(Modifier.size(36.dp), color = fg, strokeWidth = 3.dp)
++                else -> IconButton(
++                    onClick = {
++                        val local = m.localUri?.let { Uri.parse(it).path }?.let { File(it) }?.takeIf { it.exists() }
++                        if (local != null) {
++                            VoicePlayer.toggle(ctx, key, local)
++                        } else if (f != null && f.id > 0) {
++                            loading = true
++                            scope.launch {
++                                val file = Files.fetch(ctx, f)
++                                loading = false
++                                if (file == null) toast(ctx, if (f.id in Files.expired.value) R.string.file_expired else R.string.download_failed)
++                                else VoicePlayer.toggle(ctx, key, file)
++                            }
++                        }
++                    },
++                    modifier = Modifier.size(44.dp),
++                ) {
++                    Icon(
++                        if (current && player.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
++                        stringResource(if (current && player.playing) R.string.pause else R.string.play),
++                        tint = fg,
++                    )
++                }
++            }
++        }
++        Spacer(Modifier.width(6.dp))
++        Column(Modifier.weight(1f)) {
++            Slider(
++                value = if (total > 0) (pos.toFloat() / total).coerceIn(0f, 1f) else 0f,
++                onValueChange = { v -> if (current) VoicePlayer.seek(key, v) },
++                enabled = current,
++                colors = SliderDefaults.colors(
++                    thumbColor = fg, activeTrackColor = fg, inactiveTrackColor = fg.copy(alpha = 0.3f),
++                    disabledThumbColor = fg.copy(alpha = 0.7f), disabledActiveTrackColor = fg.copy(alpha = 0.7f),
++                    disabledInactiveTrackColor = fg.copy(alpha = 0.3f),
++                ),
++                modifier = Modifier.height(28.dp),
++            )
++            Text(
++                if (current) VoicePlayer.format(pos) + " / " + VoicePlayer.format(total) else VoicePlayer.format(total),
++                color = fg.copy(alpha = 0.8f), fontSize = 12.sp,
++            )
++        }
++    }
++}
++
+ @Composable
+ private fun Quote(text: String, fg: Color) {
+     Text(
+diff --git a/android/app/src/main/java/app/callmeow/ui/MoreScreens.kt b/android/app/src/main/java/app/callmeow/ui/MoreScreens.kt
+index df5bc55..dbf2992 100644
+--- a/android/app/src/main/java/app/callmeow/ui/MoreScreens.kt
++++ b/android/app/src/main/java/app/callmeow/ui/MoreScreens.kt
+@@ -32,6 +32,8 @@ import androidx.compose.material.icons.rounded.Edit
+ import androidx.compose.material.icons.rounded.Key
+ import androidx.compose.material.icons.rounded.Language
+ import androidx.compose.material.icons.rounded.Phone
++import androidx.compose.material.icons.rounded.NotificationsOff
++import app.callmeow.net.Notifier
+ import androidx.compose.material3.AlertDialog
+ import androidx.compose.material3.ExperimentalMaterial3Api
+ import androidx.compose.material3.FilledIconButton
+@@ -135,6 +137,16 @@ fun SettingsScreen(back: () -> Unit, activity: MainActivity) {
+     var pickLang by remember { mutableStateOf(false) }
+     var confirmLogout by remember { mutableStateOf(false) }
+     var batteryNeeded by remember { mutableStateOf(activity.batteryOptimized) }
++    // re-read when coming back from Android's notification settings
++    var serviceHidden by remember { mutableStateOf(Notifier.serviceHidden()) }
++    val lifecycle = androidx.compose.ui.platform.LocalLifecycleOwner.current
++    androidx.compose.runtime.DisposableEffect(lifecycle) {
++        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
++            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) serviceHidden = Notifier.serviceHidden()
++        }
++        lifecycle.lifecycle.addObserver(obs)
++        onDispose { lifecycle.lifecycle.removeObserver(obs) }
++    }
+     val invisible by Store.invisible.collectAsState()
+     val usage by DataUsage.totals.collectAsState()
+     var confirmReset by remember { mutableStateOf(false) }
+@@ -190,6 +202,10 @@ fun SettingsScreen(back: () -> Unit, activity: MainActivity) {
+                     batteryNeeded = false
+                 }
+             }
++            Item(
++                Icons.Rounded.NotificationsOff, stringResource(R.string.hide_service_title),
++                stringResource(if (serviceHidden) R.string.hide_service_off else R.string.hide_service_text),
++            ) { runCatching { ctx.startActivity(Notifier.serviceSettingsIntent()) } }
+             Item(Icons.Rounded.Dns, stringResource(R.string.server), Prefs.server.removePrefix("http://").removePrefix("https://"), onClick = null)
+             Item(Icons.Rounded.Phone, stringResource(R.string.version), BuildConfig.VERSION_NAME, onClick = null)
+             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+diff --git a/android/app/src/main/java/app/callmeow/ui/SetupScreen.kt b/android/app/src/main/java/app/callmeow/ui/SetupScreen.kt
+index 01a52c6..d12b718 100644
+--- a/android/app/src/main/java/app/callmeow/ui/SetupScreen.kt
++++ b/android/app/src/main/java/app/callmeow/ui/SetupScreen.kt
+@@ -40,7 +40,17 @@ import androidx.compose.ui.unit.sp
+ import app.callmeow.R
+ import app.callmeow.net.Api
+ import app.callmeow.net.ApiError
++import app.callmeow.net.Phones
+ import app.callmeow.net.Prefs
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.PaddingValues
++import androidx.compose.foundation.layout.Row
++import androidx.compose.foundation.layout.heightIn
++import androidx.compose.foundation.layout.width
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.lazy.items
++import androidx.compose.material3.AlertDialog
++import androidx.compose.material3.OutlinedButton
+ import app.callmeow.net.json
+ import kotlinx.coroutines.launch
+ import org.json.JSONObject
+@@ -54,6 +64,11 @@ fun SetupScreen(onDone: () -> Unit) {
+     var step by remember { mutableStateOf(if (Prefs.server.isEmpty()) Step.Server else Step.Phone) }
+     var server by remember { mutableStateOf(Prefs.server.removePrefix("http://")) }
+     var phone by remember { mutableStateOf("") }
++    // the country code: from the SIM / network / phone region, changeable (0.5.0)
++    var region by remember { mutableStateOf(Phones.guessRegion(ctx)) }
++    var pickCountry by remember { mutableStateOf(false) }
++    val cc = Phones.byRegion[region].orEmpty()
++    val fullPhone = Phones.full(phone, cc)
+     var name by remember { mutableStateOf("") }
+     var pass by remember { mutableStateOf("") }
+     var pass2 by remember { mutableStateOf("") }
+@@ -137,12 +152,33 @@ fun SetupScreen(onDone: () -> Unit) {
+                 placeholder = { Text("1.2.3.4:8443") },
+                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+             )
+-            Step.Phone -> OutlinedTextField(
+-                phone, { phone = it }, field, shape = shape, singleLine = true,
+-                label = { Text(stringResource(R.string.phone_number)) },
+-                placeholder = { Text("09121234567") },
+-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+-            )
++            Step.Phone -> Column(field) {
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    OutlinedButton(
++                        onClick = { pickCountry = true },
++                        shape = shape,
++                        modifier = Modifier.height(56.dp).padding(top = 6.dp),
++                        contentPadding = PaddingValues(horizontal = 12.dp),
++                    ) {
++                        // phone numbers read left to right, also in Persian
++                        Text("\u2066" + Phones.flag(region) + " +" + cc + "\u2069", fontSize = 16.sp)
++                    }
++                    Spacer(Modifier.width(8.dp))
++                    OutlinedTextField(
++                        phone, { phone = it }, Modifier.weight(1f), shape = shape, singleLine = true,
++                        label = { Text(stringResource(R.string.phone_number)) },
++                        placeholder = { Text(if (cc == "98") "9121234567" else "") },
++                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
++                    )
++                }
++                if (phone.filter { it.isDigit() }.length >= 6) {
++                    Text(
++                        "\u2066" + fullPhone + "\u2069",
++                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp,
++                        modifier = Modifier.padding(top = 6.dp, start = 4.dp),
++                    )
++                }
++            }
+             Step.Login -> OutlinedTextField(
+                 pass, { pass = it }, field, shape = shape, singleLine = true,
+                 label = { Text(stringResource(R.string.password)) },
+@@ -175,7 +211,7 @@ fun SetupScreen(onDone: () -> Unit) {
+                         label = { Text(stringResource(R.string.sms_code)) },
+                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                     )
+-                    TextButton(onClick = { go { Api.post("/api/sms", json("phone" to phone)) } }) {
++                    TextButton(onClick = { go { Api.post("/api/sms", json("phone" to fullPhone)) } }) {
+                         Text(stringResource(R.string.send_code))
+                     }
+                 }
+@@ -200,7 +236,7 @@ fun SetupScreen(onDone: () -> Unit) {
+                             error = ctx.getString(R.string.err_invalid_phone)
+                             return@go
+                         }
+-                        val r = Api.postObj("/api/check", json("phone" to phone))
++                        val r = Api.postObj("/api/check", json("phone" to fullPhone))
+                         smsRequired = r.optBoolean("sms_required")
+                         step = when {
+                             r.optBoolean("exists") -> Step.Login
+@@ -212,7 +248,7 @@ fun SetupScreen(onDone: () -> Unit) {
+                         }
+                     }
+                     Step.Login -> go {
+-                        saveSession(Api.postObj("/api/login", json("phone" to phone, "password" to pass, "device" to device)))
++                        saveSession(Api.postObj("/api/login", json("phone" to fullPhone, "password" to pass, "device" to device)))
+                     }
+                     Step.Register -> go {
+                         when {
+@@ -221,7 +257,7 @@ fun SetupScreen(onDone: () -> Unit) {
+                             else -> saveSession(
+                                 Api.postObj(
+                                     "/api/register",
+-                                    json("phone" to phone, "password" to pass, "name" to name, "device" to device, "code" to code),
++                                    json("phone" to fullPhone, "password" to pass, "name" to name, "device" to device, "code" to code),
+                                 ),
+                             )
+                         }
+@@ -247,4 +283,48 @@ fun SetupScreen(onDone: () -> Unit) {
+         }
+         Spacer(Modifier.height(32.dp))
+     }
++    if (pickCountry) CountryDialog(onPick = { region = it; pickCountry = false }, onDismiss = { pickCountry = false })
++}
++
++@Composable
++private fun CountryDialog(onPick: (String) -> Unit, onDismiss: () -> Unit) {
++    val ctx = LocalContext.current
++    val all = remember { Phones.choices(ctx) }
++    var q by remember { mutableStateOf("") }
++    val shown = remember(q) {
++        val t = q.trim().removePrefix("+").lowercase()
++        if (t.isEmpty()) all
++        else all.filter { (r, c) -> c.startsWith(t) || r.lowercase() == t || Phones.regionName(r).lowercase().contains(t) }
++    }
++    AlertDialog(
++        onDismissRequest = onDismiss,
++        title = { Text(stringResource(R.string.country_code)) },
++        text = {
++            Column {
++                OutlinedTextField(
++                    q, { q = it }, Modifier.fillMaxWidth(), singleLine = true,
++                    label = { Text(stringResource(R.string.search_country)) },
++                    shape = RoundedCornerShape(14.dp),
++                )
++                Spacer(Modifier.height(8.dp))
++                LazyColumn(Modifier.heightIn(max = 360.dp)) {
++                    items(shown, key = { it.first }) { (r, c) ->
++                        Row(
++                            Modifier
++                                .fillMaxWidth()
++                                .clickable { onPick(r) }
++                                .padding(vertical = 10.dp, horizontal = 4.dp),
++                            verticalAlignment = Alignment.CenterVertically,
++                        ) {
++                            Text(Phones.flag(r), fontSize = 20.sp)
++                            Spacer(Modifier.width(12.dp))
++                            Text(Phones.regionName(r), Modifier.weight(1f), maxLines = 1)
++                            Text("\u2066+" + c + "\u2069", color = MaterialTheme.colorScheme.onSurfaceVariant)
++                        }
++                    }
++                }
++            }
++        },
++        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
++    )
+ }
+diff --git a/android/app/src/main/res/values-fa/strings.xml b/android/app/src/main/res/values-fa/strings.xml
+index 33cc97b..4d4f47d 100644
+--- a/android/app/src/main/res/values-fa/strings.xml
++++ b/android/app/src/main/res/values-fa/strings.xml
+@@ -164,4 +164,23 @@
+     <string name="err_quota">سهمیهٔ آپلود این هفته‌ات تموم شده. %1$s مونده و %2$s دوباره پر می‌شه. پاک کردن عکس‌ها یا فایل‌هایی که این هفته فرستادی جا آزاد می‌کنه.</string>
+     <string name="err_disk_full">فضای دیسک سرور پر شده. به کسی که سرور رو اداره می‌کنه بگو جا خالی کنه.</string>
+     <string name="err_upload_failed">%1$s آپلود نشد. اینترنت رو چک کن و دوباره امتحان کن.</string>
++    <!-- 0.5.0 -->
++    <string name="ch_service_desc">CallMeow رو وصل نگه می‌داره تا تماس‌ها زنگ بخورن. می‌تونی خاموشش کنی: تماس‌ها باز هم زنگ می‌خورن.</string>
++    <string name="ch_in_call">تماس در جریان</string>
++    <string name="voice_message">پیام صوتی</string>
++    <string name="play">پخش</string>
++    <string name="pause">توقف</string>
++    <string name="voice_record">ضبط پیام صوتی</string>
++    <string name="voice_recording">در حال ضبط… بزن روی ارسال</string>
++    <string name="voice_cancel">دور انداختن ضبط</string>
++    <string name="voice_too_short">برای ارسال خیلی کوتاهه.</string>
++    <string name="voice_record_failed">ضبط شروع نشد.</string>
++    <string name="voice_need_mic">برای ضبط پیام صوتی، CallMeow به میکروفون نیاز داره.</string>
++    <string name="voice_busy_in_call">وسط تماس نمی‌شه ضبط کرد.</string>
++    <string name="buzz_menu">BUZZ!</string>
++    <string name="country_code">کد کشور</string>
++    <string name="search_country">جستجوی کشور یا کد</string>
++    <string name="hide_service_title">مخفی کردن نوتیفیکیشن اتصال</string>
++    <string name="hide_service_text">اندروید برای زنگ خوردن تماس‌ها لازمش داره، ولی می‌تونی خاموشش کنی: تماس‌ها باز هم زنگ می‌خورن.</string>
++    <string name="hide_service_off">مخفی شده. تماس‌ها باز هم زنگ می‌خورن.</string>
+ </resources>
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 40183e8..0406999 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -167,4 +167,23 @@
+     <string name="err_quota">You\'ve used this week\'s upload limit. %1$s left, it resets on %2$s. Deleting photos or files you sent this week frees space.</string>
+     <string name="err_disk_full">The server is out of disk space. Ask whoever runs it to free some up.</string>
+     <string name="err_upload_failed">%1$s didn\'t upload. Check the connection and try again.</string>
++    <!-- 0.5.0 -->
++    <string name="ch_service_desc">Keeps CallMeow connected so calls ring. You can turn this notification off: calls still ring.</string>
++    <string name="ch_in_call">Ongoing call</string>
++    <string name="voice_message">Voice message</string>
++    <string name="play">Play</string>
++    <string name="pause">Pause</string>
++    <string name="voice_record">Record a voice message</string>
++    <string name="voice_recording">Recording… tap send</string>
++    <string name="voice_cancel">Discard recording</string>
++    <string name="voice_too_short">Too short to send.</string>
++    <string name="voice_record_failed">Couldn\'t start recording.</string>
++    <string name="voice_need_mic">CallMeow needs the microphone to record voice messages.</string>
++    <string name="voice_busy_in_call">You can\'t record during a call.</string>
++    <string name="buzz_menu">BUZZ!</string>
++    <string name="country_code">Country code</string>
++    <string name="search_country">Search country or code</string>
++    <string name="hide_service_title">Hide the connection notification</string>
++    <string name="hide_service_text">Android needs it to keep calls ringing, but you can turn it off: calls still ring.</string>
++    <string name="hide_service_off">Hidden. Calls still ring.</string>
+ </resources>
+diff --git a/server/api.go b/server/api.go
+index af106fa..750765b 100644
+--- a/server/api.go
++++ b/server/api.go
+@@ -513,7 +513,7 @@ type message struct {
+ 	Deleted   bool      `json:"deleted"`
+ 	Delivered bool      `json:"delivered"`
+ 	Read      bool      `json:"read"`
+-	Kind      string    `json:"kind"` // text | sticker | buzz | image | file
++	Kind      string    `json:"kind"` // text | sticker | buzz | image | file | voice
+ 	FileID    int64     `json:"-"`
+ 	File      *fileView `json:"file,omitempty"` // image and file messages; body is the file name
+ }
+diff --git a/server/db.go b/server/db.go
+index 882c06e..6880b47 100644
+--- a/server/db.go
++++ b/server/db.go
+@@ -126,6 +126,10 @@ CREATE INDEX IF NOT EXISTS files_created ON files(created_at);
+ CREATE INDEX IF NOT EXISTS files_message ON files(message_id)`); err != nil {
+ 		return err
+ 	}
++	// 0.5.0: voice messages keep their length
++	if err := addCol("files", "duration_ms", "INTEGER NOT NULL DEFAULT 0"); err != nil {
++		return err
++	}
+ 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS mutes (
+   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+   peer_id INTEGER NOT NULL DEFAULT 0, -- 0 = everything
+diff --git a/server/files.go b/server/files.go
+index 6e9a94a..5350048 100644
+--- a/server/files.go
++++ b/server/files.go
+@@ -20,7 +20,8 @@ import (
+ 
+ // ---- photos and files (0.4.0) ----
+ //
+-// POST /api/files?to=ID&kind=image|file&name=NAME&reply_to=MSGID&ref=REF
++// POST /api/files?to=ID&kind=image|file|voice&name=NAME&reply_to=MSGID&ref=REF[&duration_ms=N]
++//   kind=voice (0.5.0) is a voice message: an audio file plus its length in ms.
+ //   The request body is the raw file (Content-Type = its mime type). It is streamed to
+ //   <data_dir>/files/ and never held in memory. On success the message is written and sent
+ //   over the socket like any other (msg_new, with ref for the sender's pending bubble), and
+@@ -35,6 +36,8 @@ type fileView struct {
+ 	Mime    string `json:"mime"`
+ 	Size    int64  `json:"size"`
+ 	Expired bool   `json:"expired"` // deleted after the retention period: the message stays
++	// DurationMs is the length of a voice message (0.5.0), 0 for photos and files.
++	DurationMs int64 `json:"duration_ms,omitempty"`
+ }
+ 
+ // uploadMu serialises the final quota check and insert, so two parallel uploads can't both
+@@ -104,6 +107,12 @@ func cleanFileName(s string) string {
+ var imageTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/webp": true, "image/gif": true,
+ 	"image/heic": true, "image/heif": true, "image/bmp": true}
+ 
++var audioTypes = map[string]bool{"audio/mp4": true, "audio/m4a": true, "audio/x-m4a": true, "audio/aac": true,
++	"audio/ogg": true, "audio/opus": true, "audio/webm": true, "audio/mpeg": true, "audio/3gpp": true, "audio/amr": true}
++
++// maxVoiceMs caps the length a voice message may claim (1 hour).
++const maxVoiceMs = 60 * 60 * 1000
++
+ func quotaError(w http.ResponseWriter, remaining, quota int64) {
+ 	writeJSON(w, 413, map[string]any{"error": "quota_exceeded", "remaining_bytes": max(remaining, 0), "quota_bytes": quota,
+ 		"resets_at": weekStart(time.Now()).AddDate(0, 0, 7).UnixMilli()})
+@@ -135,7 +144,13 @@ func handleUpload(w http.ResponseWriter, r *http.Request, u *ctxUser) {
+ 		mt = "application/octet-stream"
+ 	}
+ 	kind := q.Get("kind")
+-	if kind != "image" || !imageTypes[mt] {
++	var durationMs int64
++	switch {
++	case kind == "image" && imageTypes[mt]:
++	case kind == "voice" && audioTypes[mt]:
++		durationMs, _ = strconv.ParseInt(q.Get("duration_ms"), 10, 64)
++		durationMs = min(max(durationMs, 0), maxVoiceMs)
++	default:
+ 		kind = "file"
+ 	}
+ 
+@@ -186,8 +201,8 @@ func handleUpload(w http.ResponseWriter, r *http.Request, u *ctxUser) {
+ 		quotaError(w, quota-used, quota)
+ 		return
+ 	}
+-	res, err := db.Exec(`INSERT INTO files(owner_id,peer_id,name,mime,size,path,created_at) VALUES(?,?,?,?,?,?,?)`,
+-		u.ID, to, name, mt, n, stored, t)
++	res, err := db.Exec(`INSERT INTO files(owner_id,peer_id,name,mime,size,path,created_at,duration_ms) VALUES(?,?,?,?,?,?,?,?)`,
++		u.ID, to, name, mt, n, stored, t, durationMs)
+ 	if err != nil {
+ 		uploadMu.Unlock()
+ 		fail(w, 500, "db")
+@@ -249,7 +264,7 @@ func handleDownload(w http.ResponseWriter, r *http.Request, u *ctxUser) {
+ 	defer f.Close()
+ 	ctype := "application/octet-stream"
+ 	disp := "attachment"
+-	if imageTypes[mt] {
++	if imageTypes[mt] || audioTypes[mt] {
+ 		ctype, disp = mt, "inline"
+ 	}
+ 	w.Header().Set("Content-Type", ctype)
+@@ -324,14 +339,14 @@ func fileJanitor() {
+ 	}
+ }
+ 
+-// attachFiles fills in m.File for photo and file messages (after any rows are closed).
++// attachFiles fills in m.File for photo, file and voice messages (after any rows are closed).
+ func attachFiles(ms ...*message) {
+ 	for _, m := range ms {
+ 		if m == nil || m.FileID == 0 || m.Deleted {
+ 			continue
+ 		}
+ 		v := &fileView{ID: m.FileID}
+-		if db.QueryRow(`SELECT name, mime, size FROM files WHERE id=?`, m.FileID).Scan(&v.Name, &v.Mime, &v.Size) != nil {
++		if db.QueryRow(`SELECT name, mime, size, duration_ms FROM files WHERE id=?`, m.FileID).Scan(&v.Name, &v.Mime, &v.Size, &v.DurationMs) != nil {
+ 			v.Name, v.Expired = m.Body, true
+ 		}
+ 		m.File = v
+diff --git a/server/main.go b/server/main.go
+index 9032731..f8a300a 100644
+--- a/server/main.go
++++ b/server/main.go
+@@ -19,7 +19,7 @@ import (
+ )
+ 
+ // Version is set at build time (-ldflags "-X main.Version=0.4.0"); this is the fallback.
+-var Version = "0.4.0"
++var Version = "0.5.0"
+ 
+ //go:embed panel
+ var panelFS embed.FS
+diff --git a/server/voice_test.go b/server/voice_test.go
+new file mode 100644
+index 0000000..5505ab4
+--- /dev/null
++++ b/server/voice_test.go
+@@ -0,0 +1,54 @@
++package main
++
++import (
++	"bytes"
++	"encoding/json"
++	"fmt"
++	"net/http"
++	"testing"
++)
++
++func (e *testEnv) uploadQuery(uid, to int64, query, mime string, n int) upResult {
++	e.t.Helper()
++	req, _ := http.NewRequest("POST", fmt.Sprintf("%s/api/files?to=%d&%s", e.srv.URL, to, query), bytes.NewReader(bytes.Repeat([]byte{'v'}, n)))
++	req.ContentLength = int64(n)
++	req.Header.Set("Authorization", "Bearer "+e.tok[uid])
++	req.Header.Set("Content-Type", mime)
++	resp, err := http.DefaultClient.Do(req)
++	if err != nil {
++		e.t.Fatal(err)
++	}
++	defer resp.Body.Close()
++	out := map[string]any{}
++	_ = json.NewDecoder(resp.Body).Decode(&out)
++	return upResult{resp.StatusCode, out}
++}
++
++func TestVoiceMessage(t *testing.T) {
++	e := setup(t)
++	r := e.uploadQuery(e.a, e.b, "kind=voice&name=voice.m4a&duration_ms=4200&ref=v1", "audio/mp4", 2000)
++	if r.status != 200 {
++		t.Fatalf("voice upload: %d %v", r.status, r.body)
++	}
++	m := r.body["message"].(map[string]any)
++	f, _ := m["file"].(map[string]any)
++	if m["kind"] != "voice" || num(f["duration_ms"]) != 4200 || f["mime"] != "audio/mp4" {
++		t.Fatalf("unexpected voice message %v", m)
++	}
++	// the length comes back when the chat is loaded again
++	mid, _ := ids(r)
++	got := mustMsg(mid)
++	if got.File == nil || got.File.DurationMs != 4200 {
++		t.Fatalf("reloaded voice lost its length: %+v", got.File)
++	}
++	// a voice "message" that isn't audio is just a file, and a silly length is capped
++	r = e.uploadQuery(e.a, e.b, "kind=voice&name=x.exe&duration_ms=5", "application/octet-stream", 10)
++	if r.body["message"].(map[string]any)["kind"] != "file" {
++		t.Fatalf("non-audio voice should become a file: %v", r.body)
++	}
++	r = e.uploadQuery(e.a, e.b, "kind=voice&name=v.ogg&duration_ms=999999999999", "audio/ogg", 10)
++	f, _ = r.body["message"].(map[string]any)["file"].(map[string]any)
++	if num(f["duration_ms"]) != maxVoiceMs {
++		t.Fatalf("duration not capped: %v", f)
++	}
++}

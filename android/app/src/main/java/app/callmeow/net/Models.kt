@@ -60,13 +60,13 @@ data class Msg(
     val read: Boolean,
     val ref: String? = null,
     val failed: Boolean = false,
-    val kind: String = "text", // text | sticker | buzz | image | file
-    val file: FileInfo? = null, // image and file messages; body is the file name
+    val kind: String = "text", // text | sticker | buzz | image | file | voice
+    val file: FileInfo? = null, // image, file and voice messages; body is the file name
     val localUri: String? = null, // our own photo/file while it uploads
 ) {
     val pending: Boolean get() = id < 0
     val isText: Boolean get() = kind == "text"
-    val isMedia: Boolean get() = kind == "image" || kind == "file"
+    val isMedia: Boolean get() = kind == "image" || kind == "file" || kind == "voice"
 
     companion object {
         fun from(o: JSONObject) = Msg(
@@ -86,13 +86,20 @@ data class Msg(
 }
 
 /** A photo or file kept on the server. expired = deleted after the retention period. */
-data class FileInfo(val id: Long, val name: String, val mime: String, val size: Long, val expired: Boolean = false) {
+data class FileInfo(
+    val id: Long,
+    val name: String,
+    val mime: String,
+    val size: Long,
+    val expired: Boolean = false,
+    val durationMs: Long = 0, // voice messages
+) {
     val isImage: Boolean get() = mime.startsWith("image/")
 
     companion object {
         fun from(o: JSONObject) = FileInfo(
             o.optLong("id"), o.optString("name"), o.optString("mime", "application/octet-stream"),
-            o.optLong("size"), o.optBoolean("expired"),
+            o.optLong("size"), o.optBoolean("expired"), o.optLong("duration_ms"),
         )
     }
 }

@@ -20,7 +20,8 @@ import (
 
 // ---- photos and files (0.4.0) ----
 //
-// POST /api/files?to=ID&kind=image|file&name=NAME&reply_to=MSGID&ref=REF
+// POST /api/files?to=ID&kind=image|file|voice&name=NAME&reply_to=MSGID&ref=REF[&duration_ms=N]
+//   kind=voice (0.5.0) is a voice message: an audio file plus its length in ms.
 //   The request body is the raw file (Content-Type = its mime type). It is streamed to
 //   <data_dir>/files/ and never held in memory. On success the message is written and sent
 //   over the socket like any other (msg_new, with ref for the sender's pending bubble), and
@@ -35,6 +36,8 @@ type fileView struct {
 	Mime    string `json:"mime"`
 	Size    int64  `json:"size"`
 	Expired bool   `json:"expired"` // deleted after the retention period: the message stays
+	// DurationMs is the length of a voice message (0.5.0), 0 for photos and files.
+	DurationMs int64 `json:"duration_ms,omitempty"`
 }
 
 // uploadMu serialises the final quota check and insert, so two parallel uploads can't both
@@ -104,6 +107,12 @@ func cleanFileName(s string) string {
 var imageTypes = map[string]bool{"image/jpeg": true, "image/png": true, "image/webp": true, "image/gif": true,
 	"image/heic": true, "image/heif": true, "image/bmp": true}
 
+var audioTypes = map[string]bool{"audio/mp4": true, "audio/m4a": true, "audio/x-m4a": true, "audio/aac": true,
+	"audio/ogg": true, "audio/opus": true, "audio/webm": true, "audio/mpeg": true, "audio/3gpp": true, "audio/amr": true}
+
+// maxVoiceMs caps the length a voice message may claim (1 hour).
+const maxVoiceMs = 60 * 60 * 1000
+
 func quotaError(w http.ResponseWriter, remaining, quota int64) {
 	writeJSON(w, 413, map[string]any{"error": "quota_exceeded", "remaining_bytes": max(remaining, 0), "quota_bytes": quota,
 		"resets_at": weekStart(time.Now()).AddDate(0, 0, 7).UnixMilli()})
@@ -135,7 +144,13 @@ func handleUpload(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 		mt = "application/octet-stream"
 	}
 	kind := q.Get("kind")
-	if kind != "image" || !imageTypes[mt] {
+	var durationMs int64
+	switch {
+	case kind == "image" && imageTypes[mt]:
+	case kind == "voice" && audioTypes[mt]:
+		durationMs, _ = strconv.ParseInt(q.Get("duration_ms"), 10, 64)
+		durationMs = min(max(durationMs, 0), maxVoiceMs)
+	default:
 		kind = "file"
 	}
 
@@ -186,8 +201,8 @@ func handleUpload(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 		quotaError(w, quota-used, quota)
 		return
 	}
-	res, err := db.Exec(`INSERT INTO files(owner_id,peer_id,name,mime,size,path,created_at) VALUES(?,?,?,?,?,?,?)`,
-		u.ID, to, name, mt, n, stored, t)
+	res, err := db.Exec(`INSERT INTO files(owner_id,peer_id,name,mime,size,path,created_at,duration_ms) VALUES(?,?,?,?,?,?,?,?)`,
+		u.ID, to, name, mt, n, stored, t, durationMs)
 	if err != nil {
 		uploadMu.Unlock()
 		fail(w, 500, "db")
@@ -249,7 +264,7 @@ func handleDownload(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 	defer f.Close()
 	ctype := "application/octet-stream"
 	disp := "attachment"
-	if imageTypes[mt] {
+	if imageTypes[mt] || audioTypes[mt] {
 		ctype, disp = mt, "inline"
 	}
 	w.Header().Set("Content-Type", ctype)
@@ -324,14 +339,14 @@ func fileJanitor() {
 	}
 }
 
-// attachFiles fills in m.File for photo and file messages (after any rows are closed).
+// attachFiles fills in m.File for photo, file and voice messages (after any rows are closed).
 func attachFiles(ms ...*message) {
 	for _, m := range ms {
 		if m == nil || m.FileID == 0 || m.Deleted {
 			continue
 		}
 		v := &fileView{ID: m.FileID}
-		if db.QueryRow(`SELECT name, mime, size FROM files WHERE id=?`, m.FileID).Scan(&v.Name, &v.Mime, &v.Size) != nil {
+		if db.QueryRow(`SELECT name, mime, size, duration_ms FROM files WHERE id=?`, m.FileID).Scan(&v.Name, &v.Mime, &v.Size, &v.DurationMs) != nil {
 			v.Name, v.Expired = m.Body, true
 		}
 		m.File = v

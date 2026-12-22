@@ -97,6 +97,14 @@ import androidx.compose.ui.unit.IntOffset
 import app.callmeow.net.Prefs
 import app.callmeow.net.Store
 import app.callmeow.net.User
+import app.callmeow.net.VoicePlayer
+import app.callmeow.net.VoiceRecorder
+import app.callmeow.call.CallManager
+import app.callmeow.call.CallState
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import androidx.compose.material.icons.rounded.Mic
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -133,6 +141,34 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
         uris.take(10).forEach { Store.sendFile(ctx, peer, it, asPhoto = false, replyTo = replyTo?.id ?: 0) }
         if (uris.isNotEmpty()) replyTo = null
     }
+    val recElapsed by VoiceRecorder.elapsed.collectAsState()
+    val recLevel by VoiceRecorder.level.collectAsState()
+    val recording = recElapsed >= 0
+    fun startRecording() {
+        if (CallManager.ui.value.state != CallState.Idle) {
+            Toast.makeText(ctx, R.string.voice_busy_in_call, Toast.LENGTH_SHORT).show()
+            return
+        }
+        keyboard?.hide()
+        panel = false
+        if (!VoiceRecorder.start(ctx)) Toast.makeText(ctx, R.string.voice_record_failed, Toast.LENGTH_SHORT).show()
+    }
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startRecording() else Toast.makeText(ctx, R.string.voice_need_mic, Toast.LENGTH_LONG).show()
+    }
+    fun sendRecording() {
+        val r = VoiceRecorder.finish()
+        if (r == null) {
+            Toast.makeText(ctx, R.string.voice_too_short, Toast.LENGTH_SHORT).show()
+            return
+        }
+        Store.sendVoice(ctx, peer, r.first, r.second, replyTo?.id ?: 0)
+        replyTo = null
+    }
+    // a recording reaching the 15 minute cap is sent as it is
+    LaunchedEffect(recElapsed >= VoiceRecorder.MAX_MS) { if (recElapsed >= VoiceRecorder.MAX_MS) sendRecording() }
+    // leaving the chat throws away an unsent recording and stops playback
+    DisposableEffect(peer) { onDispose { VoiceRecorder.cancel(); VoicePlayer.stop() } }
     LaunchedEffect(peer) {
         Files.errors.collect { e ->
             if (e.code == "upload_failed") Toast.makeText(ctx, ctx.getString(R.string.err_upload_failed, e.name), Toast.LENGTH_LONG).show()
@@ -329,9 +365,41 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
                             leadingIcon = { Icon(Icons.AutoMirrored.Rounded.InsertDriveFile, null) },
                             onClick = { attachMenu = false; pickFiles.launch("*/*") },
                         )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.buzz_menu)) },
+                            leadingIcon = { Icon(Icons.Rounded.Vibration, null) },
+                            onClick = { attachMenu = false; Store.buzz(peer) },
+                        )
                     }
                 }
-                TextField(
+                if (recording) {
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(MaterialTheme.colorScheme.background)
+                            .padding(start = 6.dp, end = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = { VoiceRecorder.cancel() }) {
+                            Icon(Icons.Rounded.Delete, stringResource(R.string.voice_cancel), tint = Berry)
+                        }
+                        Box(
+                            Modifier
+                                .size((10 + 8 * recLevel).dp)
+                                .clip(CircleShape)
+                                .background(Berry),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(VoicePlayer.format(recElapsed), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            stringResource(R.string.voice_recording), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else TextField(
                     value = text,
                     onValueChange = {
                         text = it
@@ -356,18 +424,37 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
                         .padding(bottom = 4.dp)
                         .size(48.dp)
                         .clip(CircleShape)
-                        .background(if (text.isBlank()) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary)
+                        .background(if (text.isBlank() && editing != null) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary)
                         .combinedClickableCompat {
                             val e = editing
-                            if (text.isBlank()) return@combinedClickableCompat
-                            if (e != null) Store.edit(e, text) else Store.sendText(peer, text, replyTo?.id ?: 0)
-                            text = ""
-                            editing = null
-                            replyTo = null
+                            when {
+                                recording -> sendRecording()
+                                text.isBlank() && e == null -> {
+                                    // empty box: the button records a voice message
+                                    if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) startRecording()
+                                    else askMic.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                                text.isBlank() -> Unit
+                                else -> {
+                                    if (e != null) Store.edit(e, text) else Store.sendText(peer, text, replyTo?.id ?: 0)
+                                    text = ""
+                                    editing = null
+                                    replyTo = null
+                                }
+                            }
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(if (editing != null) Icons.Rounded.Done else Icons.AutoMirrored.Rounded.Send, stringResource(R.string.send), tint = Color.White)
+                    val micMode = !recording && text.isBlank() && editing == null
+                    Icon(
+                        when {
+                            editing != null -> Icons.Rounded.Done
+                            micMode -> Icons.Rounded.Mic
+                            else -> Icons.AutoMirrored.Rounded.Send
+                        },
+                        stringResource(if (micMode) R.string.voice_record else R.string.send),
+                        tint = Color.White,
+                    )
                 }
             }
             if (panel) {

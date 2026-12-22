@@ -513,7 +513,7 @@ type message struct {
 	Deleted   bool      `json:"deleted"`
 	Delivered bool      `json:"delivered"`
 	Read      bool      `json:"read"`
-	Kind      string    `json:"kind"` // text | sticker | buzz | image | file
+	Kind      string    `json:"kind"` // text | sticker | buzz | image | file | voice
 	FileID    int64     `json:"-"`
 	File      *fileView `json:"file,omitempty"` // image and file messages; body is the file name
 }
