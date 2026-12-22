@@ -1,25 +1,15 @@
-CallMeow 0.7.0 - files changed since 0.6.0 (copy over the repo, same paths)
-Apply 0.5.0 and 0.6.0 first. Then commit and publish a release with tag v0.7.0.
-Update the server first, then the app.
+CallMeow 0.7.1 - files changed since 0.7.0 (copy over the repo, same paths)
+Apply 0.7.0 first. Commit, publish release tag v0.7.1.
+Order: 1) update the main server  2) on the relay, run the install command from the panel again
+(it downloads the new release)  3) the app update is optional (only the version number changed).
 
-Group calls (voice or video)
-- Home -> group icon (top bar) -> pick friends -> Voice or Video.
-- Inside the call: + adds more people (your own friends). Anyone in the call can add.
-- The call stays open while anyone is in it. Whoever left (creator included) can join again
-  from the banner on Home. It closes a minute after the last person leaves.
-- Layout follows the number of people: alone = full screen; two = the other person full,
-  you small in the corner; more = one big tile (the creator by default) with the rest in a strip.
-  Tap anyone to make them big (tap again to undo). The grid button shows everyone the same size,
-  sized to fill the screen.
-- Max people: panel -> Settings -> "People in a group call" (default 8, 2 to 16).
-- Media goes through the server (pion SFU, Opus + VP8, 640x360 at up to 600 kbps per person).
-  Each phone uploads once. Server bandwidth grows fast: 8 people on video ~ 34 Mbit/s out.
-- NEW PORT: UDP on the same number as the app port (8443/udp by default). install.sh now checks
-  it and opens it in ufw; open it in your provider's firewall too. On an existing server:
-  ufw allow 8443/udp  (or your app port).
-- People abroad on a relay join the same way; their media meets the server on the relay's TURN,
-  so they still never see the main server's address.
-- During a group call a 1:1 call to you is declined right away (and the other way round).
-
-New files: server/room.go, server/room_test.go, call/RoomManager.kt, call/RoomActivity.kt
-New Go dependency: github.com/pion/webrtc/v4 (go.mod / go.sum included)
+Fix: calls with someone behind a relay stayed on "Connecting"
+- Before: the phone in Iran had to reach the relay abroad directly for the call audio/video.
+- Now: the relay keeps 4 spare connections open to the main server (the same direction that
+  already works and shows Online). The Iran phone sends its TURN (TCP) to the main server's
+  app port, and the main server passes it through one of those connections to the relay's coturn.
+- The call still meets on the relay, so the person abroad still never sees the main server's IP.
+- Group calls use the same path for people behind a relay.
+- No new ports. If the relay is still 0.7.0, everything falls back to the old behaviour.
+- Tested here end to end: a WebRTC call from "Iran" through the app port and the tunnel to a
+  TURN server on the "relay" connects, and normal HTTP still works on the same port.

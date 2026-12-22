@@ -273,7 +273,7 @@ func handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 		"registration_open": c.RegistrationOpen, "server_url": serverURL(),
 		"max_file_mb": c.maxFileBytes() >> 20, "weekly_quota_gb": c.weeklyQuotaBytes() >> 30,
 		"file_retention_days": int(c.retention() / (24 * time.Hour)),
-		"max_room_size": c.maxRoomSize(), "sfu_port": c.sfuPort(),
+		"max_room_size":       c.maxRoomSize(), "sfu_port": c.sfuPort(),
 	})
 }
 

@@ -64,6 +64,9 @@ Needs: the relay can reach the main server's app port; people in the main countr
 
 The token holds the TURN secret: keep it private. Removing a relay in the panel cuts off everyone using its address.
 
+### Calls through a relay (0.7.1)
+Phones at home often can't reach a relay abroad, so they never connect to it: their TURN goes to the main server's app port (TCP), and the relay keeps a few connections open to the main server that carry it on to the relay's coturn. Calls still meet on the relay, so people abroad never see the main server's address. Update the relay too (run its install command again).
+
 ## Group calls
 Up to 8 people by default (panel → Settings, 2 to 16). The server forwards everyone's voice and camera (an SFU), so each phone uploads once however many people are in the call, and no phone sees another's address. Start one from the group icon on Home, add people from inside the call; the call stays open while anyone is in it, so the creator or anyone invited can leave and join again from the banner on Home.
 

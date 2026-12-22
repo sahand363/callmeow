@@ -586,7 +586,21 @@ func handleICE(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 	rl := relayFor(r)
 	if rl == nil {
 		if peer, _ := strconv.ParseInt(r.URL.Query().Get("peer"), 10, 64); peer > 0 && canTalk(u.ID, peer) {
-			rl = relayByID(hub.relayOf(peer))
+			if prl := relayByID(hub.relayOf(peer)); prl != nil && prl.TurnPort > 0 {
+				if tunnelReady(prl.ID) {
+					// 0.7.1: I'm here, they're behind a relay. Phones here often can't reach the
+					// relay, so TURN goes to this server's app port and through the relay's own
+					// tunnel to its coturn; the call still meets on the relay.
+					noteTurnRoute(ipOnly(r.RemoteAddr), prl.ID)
+					user, pass := turnCreds(strconv.FormatInt(u.ID, 10))
+					writeJSON(w, 200, map[string]any{
+						"ice_servers":      []map[string]any{{"urls": []string{"turn:" + turnURLHost(c) + "?transport=tcp"}, "username": user, "credential": pass}},
+						"transport_policy": "relay", "max_video_kbps": c.MaxVideoKbps,
+					})
+					return
+				}
+				rl = prl
+			}
 		}
 	}
 	if rl != nil && rl.TurnPort > 0 {

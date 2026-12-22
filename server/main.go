@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -19,7 +20,7 @@ import (
 )
 
 // Version is set at build time (-ldflags "-X main.Version=0.4.0"); this is the fallback.
-var Version = "0.7.0"
+var Version = "0.7.1"
 
 //go:embed panel
 var panelFS embed.FS
@@ -229,12 +230,18 @@ func serve() {
 		// no ReadTimeout: a 100 MB upload on a slow phone link can take a while
 	}
 	log.Printf("CallMeow %s listening on %s (panel %s)", Version, c.Listen, c.PanelPath)
+	ln, err := net.Listen("tcp", c.Listen)
+	if err != nil {
+		log.Fatal(err)
+	}
+	// the app port also carries TURN for calls through a relay (see tunnel.go)
+	sl := newSniffListener(ln)
 	if c.CertFile != "" && c.KeyFile != "" {
 		cr := &certReloader{}
 		srv.TLSConfig = &tls.Config{GetCertificate: cr.get, MinVersion: tls.VersionTLS12}
-		log.Fatal(srv.ListenAndServeTLS("", ""))
+		log.Fatal(srv.ServeTLS(sl, "", ""))
 	}
-	log.Fatal(srv.ListenAndServe())
+	log.Fatal(srv.Serve(sl))
 }
 
 func routes(pp string) *http.ServeMux {
@@ -257,6 +264,7 @@ func routes(pp string) *http.ServeMux {
 	mux.HandleFunc("GET /api/ice", auth(handleICE))
 	mux.HandleFunc("GET /api/calls", auth(handleCallHistory))
 	mux.HandleFunc("GET /api/rooms", auth(handleRooms))
+	mux.HandleFunc("GET /api/relay/tunnel", handleRelayTunnel)
 	mux.HandleFunc("POST /api/files", auth(handleUpload))
 	mux.HandleFunc("GET /api/files/{id}", auth(handleDownload))
 	mux.HandleFunc("GET /api/app", handleAppInfo)

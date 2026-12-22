@@ -167,6 +167,14 @@ func turnCreds(name string) (string, string) {
 func pcConfig(relayID string) webrtc.Configuration {
 	if rl := relayByID(relayID); rl != nil && rl.TurnPort > 0 {
 		u, p := turnCreds("sfu")
+		if tunnelReady(rl.ID) { // 0.7.1: through the relay's tunnel, in case this server can't reach it
+			if port, err := loopbackTURN(rl.ID); err == nil {
+				return webrtc.Configuration{
+					ICEServers:         []webrtc.ICEServer{{URLs: []string{fmt.Sprintf("turn:127.0.0.1:%d?transport=tcp", port)}, Username: u, Credential: p}},
+					ICETransportPolicy: webrtc.ICETransportPolicyRelay,
+				}
+			}
+		}
 		return webrtc.Configuration{
 			ICEServers: []webrtc.ICEServer{{
 				URLs:       []string{fmt.Sprintf("turn:%s:%d?transport=udp", rl.IP, rl.TurnPort), fmt.Sprintf("turn:%s:%d?transport=tcp", rl.IP, rl.TurnPort)},

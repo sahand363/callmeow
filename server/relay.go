@@ -361,6 +361,7 @@ func runRelay(path string) {
 	}
 	log.Printf("CallMeow relay %s: %s -> main server", Version, rc.Listen)
 	go relayHello(rc)
+	go relayTunnels(rc)
 	for {
 		c, err := ln.Accept()
 		if err != nil {
