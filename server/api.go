@@ -621,6 +621,11 @@ func handleICE(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 	if tlsPort > 0 && c.Domain != "" && c.CertFile != "" {
 		urls = append(urls, fmt.Sprintf("turns:%s:%d?transport=tcp", host, tlsPort))
 	}
+	if rl != nil && rl.Port > 0 && rl.TurnPort > 0 {
+		// 0.8.1: TURN over the relay's app port too, for networks (or provider firewalls) where
+		// only that port gets through
+		urls = append(urls, fmt.Sprintf("turn:%s:%d?transport=tcp", rl.IP, rl.Port))
+	}
 	servers := []map[string]any{{"urls": urls, "username": user, "credential": pass}}
 	if !relayOnly {
 		servers = append(servers, map[string]any{"urls": []string{fmt.Sprintf("stun:%s:%d", host, turnPort)}})

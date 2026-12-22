@@ -1,25 +1,12 @@
-CallMeow 0.8.0 - files changed since 0.7.1 (copy over the repo, same paths)
-Apply 0.7.0 and 0.7.1 first. Commit, release tag v0.8.0. Server first, then the app.
+CallMeow 0.8.1 - files changed since 0.8.0. Release tag v0.8.1.
+Update the main server, then run the relay install command again on the Ireland server.
+The app doesn't need updating.
 
-DELETE these files from the repo (removed ringtones):
-  android/app/src/main/res/raw/meow_young.ogg
-  android/app/src/main/res/raw/meow_tiny.ogg
-  android/app/src/main/res/raw/meow_soft.ogg
-  android/app/src/main/res/raw/meow_siamese.ogg
-  android/app/src/main/res/raw/meow_impatient.ogg
-
-Saved Messages
-- First row on the Chats tab. A chat with yourself: text, photos, files, voice, stickers.
-- Its own space: 200 MB per user by default (panel -> Settings -> "Saved Messages space"),
-  separate from the weekly upload quota. The top of the chat shows "X of 200 MB" with a bar
-  (red above 90%). Files there never expire; deleting a message frees its space.
-- Synced to every phone signed in to the same account. Nobody else can open those files.
-
-BUZZ now plays a two-note doorbell chime (res/raw/doorbell.ogg, made for CallMeow).
-
-Ringtones: only the classic meow (default) and Pleading are left. Anyone who had picked a
-removed one is moved back to the classic meow automatically.
-
-Server tests pass (new: saved_test.go, and the app socket through a relay in relay_test.go).
-The Android build was NOT compiled here (the build machine ran out of memory); GitHub Actions
-compiles it. If the build fails, send the error line.
+Fix: the phone behind the relay rings but the call stays on "Connecting"
+- That phone had to reach the relay's TURN port (and its UDP media range) directly. If the
+  provider's firewall in Ireland (or the phone's network/VPN) blocks those, the media never
+  starts, while chat works because it uses the relay's app port.
+- Now the relay's app port (the one in "Address for users", 8443) also carries TURN over TCP to
+  the relay's own coturn. So a phone abroad needs only that one port, like the chat.
+- Tested here: a call between a phone "here" (through the main server's tunnel) and a phone
+  "abroad" (through the relay's app port only) connects; HTTP on that port still works.

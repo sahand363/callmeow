@@ -369,8 +369,32 @@ func runRelay(path string) {
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
-		go relayPipe(rc, c)
+		go relayConn(rc, c)
 	}
+}
+
+// relayConn (0.8.1): the relay's app port also carries TURN over TCP to its own coturn, so a phone
+// abroad only needs this one port open; anything else goes through to the main server.
+func relayConn(rc RelayConfig, c net.Conn) {
+	_ = c.SetReadDeadline(time.Now().Add(15 * time.Second))
+	br := bufio.NewReaderSize(c, 4096)
+	first, err := br.Peek(1)
+	_ = c.SetReadDeadline(time.Time{})
+	if err != nil {
+		c.Close()
+		return
+	}
+	pc := &peekedConn{Conn: c, r: br}
+	if first[0] <= 0x01 && rc.TurnPort > 0 { // STUN/TURN framing
+		turn, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(rc.TurnPort), 5*time.Second)
+		if err != nil {
+			c.Close()
+			return
+		}
+		pipeBoth(pc, turn)
+		return
+	}
+	relayPipe(rc, pc)
 }
 
 func relayPipe(rc RelayConfig, c net.Conn) {

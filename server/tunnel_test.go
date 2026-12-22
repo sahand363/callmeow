@@ -54,13 +54,28 @@ func TestTunnelCall(t *testing.T) {
 	}
 	noteTurnRoute("127.0.0.1", "r1")
 
+	// 0.8.1: the phone abroad reaches the relay's coturn through the relay's app port
+	rln, _ := net.Listen("tcp4", "127.0.0.1:0")
+	defer rln.Close()
+	rcfg := RelayConfig{ID: "r1", Key: "k1", Upstream: "127.0.0.1:" + strconv.Itoa(appPort), TurnPort: turnPort}
+	go func() {
+		for {
+			c, err := rln.Accept()
+			if err != nil {
+				return
+			}
+			go relayConn(rcfg, c)
+		}
+	}()
+	relayApp := rln.Addr().(*net.TCPAddr).Port
+
 	user, pass := turnCreds("1")
 	here, _ := webrtc.NewPeerConnection(webrtc.Configuration{
 		ICEServers:         []webrtc.ICEServer{{URLs: []string{"turn:127.0.0.1:" + strconv.Itoa(appPort) + "?transport=tcp"}, Username: user, Credential: pass}},
 		ICETransportPolicy: webrtc.ICETransportPolicyRelay,
 	})
 	abroad, _ := webrtc.NewPeerConnection(webrtc.Configuration{
-		ICEServers:         []webrtc.ICEServer{{URLs: []string{"turn:127.0.0.1:" + strconv.Itoa(turnPort) + "?transport=tcp"}, Username: user, Credential: pass}},
+		ICEServers:         []webrtc.ICEServer{{URLs: []string{"turn:127.0.0.1:" + strconv.Itoa(relayApp) + "?transport=tcp"}, Username: user, Credential: pass}},
 		ICETransportPolicy: webrtc.ICETransportPolicyRelay,
 	})
 	defer here.Close()
@@ -100,5 +115,26 @@ func TestTunnelCall(t *testing.T) {
 	resp, err := http.Get("http://127.0.0.1:" + strconv.Itoa(appPort) + "/api/app")
 	if err != nil || resp.StatusCode >= 500 {
 		t.Fatalf("http on the app port: %v", err)
+	}
+}
+
+// plain HTTP through the relay's app port still reaches the main server
+func TestRelayConnHTTP(t *testing.T) {
+	e := setup(t)
+	rc := RelayConfig{Upstream: e.srv.Listener.Addr().String(), TurnPort: 1}
+	ln, _ := net.Listen("tcp4", "127.0.0.1:0")
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go relayConn(rc, c)
+		}
+	}()
+	resp, err := http.Get("http://" + ln.Addr().String() + "/api/app")
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("http through relayConn: %v", err)
 	}
 }
