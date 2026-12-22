@@ -29,6 +29,10 @@ object Prefs {
         get() = sp.getBoolean("asked_battery", false)
         set(v) = sp.edit().putBoolean("asked_battery", v).apply()
 
+    var ringtone: String
+        get() = sp.getString("ringtone", "meow") ?: "meow"
+        set(v) = sp.edit().putString("ringtone", v).apply()
+
     var recentEmoji: String
         get() = sp.getString("recent_emoji", "") ?: ""
         set(v) = sp.edit().putString("recent_emoji", v).apply()

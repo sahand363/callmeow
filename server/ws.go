@@ -15,9 +15,10 @@ import (
 // ---- hub: who is connected ----
 
 type client struct {
-	uid  int64
-	conn *websocket.Conn
-	out  chan []byte
+	uid   int64
+	conn  *websocket.Conn
+	out   chan []byte
+	relay string // id of the relay this connection came through, "" when direct (0.6.0)
 }
 
 type Hub struct {
@@ -151,6 +152,42 @@ func (h *Hub) send(uid int64, v any) bool {
 	return sent
 }
 
+// sendSignal passes a call signal on; a connection behind a relay gets it without any
+// address that isn't on its relay (0.6.0).
+func (h *Hub) sendSignal(uid, callID int64, data any) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients[uid] {
+		d := data
+		if c.relay != "" {
+			rl := relayByID(c.relay)
+			if rl == nil {
+				continue
+			}
+			if d = sanitizeSignal(data, rl.IP); d == nil {
+				continue
+			}
+		}
+		b, _ := json.Marshal(map[string]any{"type": "call_signal", "call_id": callID, "data": d})
+		select {
+		case c.out <- b:
+		default:
+		}
+	}
+}
+
+// relayOf is the relay a user is connected through right now ("" when direct or offline).
+func (h *Hub) relayOf(uid int64) string {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients[uid] {
+		if c.relay != "" {
+			return c.relay
+		}
+	}
+	return ""
+}
+
 func (h *Hub) kick(uid int64) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -206,6 +243,9 @@ func handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c := &client{uid: u.ID, conn: conn, out: make(chan []byte, 256)}
+	if rl := relayFor(r); rl != nil {
+		c.relay = rl.ID
+	}
 	hub.add(c)
 	go c.writer()
 	c.reader()
@@ -440,7 +480,7 @@ func (c *client) handle(ev map[string]any) {
 		if peer == c.uid {
 			peer = ac.Callee
 		}
-		hub.send(peer, map[string]any{"type": "call_signal", "call_id": ac.ID, "data": ev["data"]})
+		hub.sendSignal(peer, ac.ID, ev["data"])
 	}
 }
 

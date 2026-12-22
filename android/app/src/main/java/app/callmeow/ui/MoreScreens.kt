@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.NotificationsOff
+import androidx.compose.material.icons.rounded.MusicNote
 import app.callmeow.net.Notifier
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -150,6 +151,7 @@ fun SettingsScreen(back: () -> Unit, activity: MainActivity) {
     val invisible by Store.invisible.collectAsState()
     val usage by DataUsage.totals.collectAsState()
     var confirmReset by remember { mutableStateOf(false) }
+    var pickTone by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { runCatching { DataUsage.sample() } }
 
     Scaffold(topBar = { SimpleTop(stringResource(R.string.settings), back) }) { pad ->
@@ -202,6 +204,7 @@ fun SettingsScreen(back: () -> Unit, activity: MainActivity) {
                     batteryNeeded = false
                 }
             }
+            Item(Icons.Rounded.MusicNote, stringResource(R.string.ringtone), ringtoneLabel()) { pickTone = true }
             Item(
                 Icons.Rounded.NotificationsOff, stringResource(R.string.hide_service_title),
                 stringResource(if (serviceHidden) R.string.hide_service_off else R.string.hide_service_text),
@@ -220,6 +223,8 @@ fun SettingsScreen(back: () -> Unit, activity: MainActivity) {
             Spacer(Modifier.height(32.dp))
         }
     }
+
+    if (pickTone) RingtoneDialog { pickTone = false }
 
     if (confirmReset) {
         AlertDialog(

@@ -186,4 +186,22 @@
     <string name="hide_service_title">Hide the connection notification</string>
     <string name="hide_service_text">Android needs it to keep calls ringing, but you can turn it off: calls still ring.</string>
     <string name="hide_service_off">Hidden. Calls still ring.</string>
+    <!-- 0.6.0 -->
+    <string name="ringtone">Ringtone</string>
+    <string name="tone_classic">Classic meow</string>
+    <string name="tone_young">Young cat</string>
+    <string name="tone_tiny">Tiny kitten</string>
+    <string name="tone_soft">Soft meow</string>
+    <string name="tone_siamese">Siamese</string>
+    <string name="tone_pleading">Pleading</string>
+    <string name="tone_impatient">Impatient</string>
+    <string name="tone_custom">My sound</string>
+    <string name="tone_record">Record</string>
+    <string name="tone_file">Choose file</string>
+    <string name="tone_hint">Your own sound can be up to 30 seconds: record it here or pick a WAV, MP3, OGG or M4A file.</string>
+    <string name="tone_saved">Ringtone saved</string>
+    <string name="tone_too_long">That sound is longer than 30 seconds. Pick a shorter one.</string>
+    <string name="tone_not_audio">Couldn\'t read that file as a sound.</string>
+    <string name="tone_recorded">Recorded. Play it, then save.</string>
+    <string name="tone_tap_to_record">Tap to record, up to 30 seconds</string>
 </resources>

@@ -14,8 +14,8 @@ android {
         applicationId = "app.callmeow"
         minSdk = 24
         targetSdk = 34
-        versionCode = (System.getenv("VERSION_CODE") ?: "50").toInt()
-        versionName = System.getenv("VERSION_NAME") ?: "0.5.0"
+        versionCode = (System.getenv("VERSION_CODE") ?: "60").toInt()
+        versionName = System.getenv("VERSION_NAME") ?: "0.6.0"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 

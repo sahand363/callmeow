@@ -183,4 +183,22 @@
     <string name="hide_service_title">مخفی کردن نوتیفیکیشن اتصال</string>
     <string name="hide_service_text">اندروید برای زنگ خوردن تماس‌ها لازمش داره، ولی می‌تونی خاموشش کنی: تماس‌ها باز هم زنگ می‌خورن.</string>
     <string name="hide_service_off">مخفی شده. تماس‌ها باز هم زنگ می‌خورن.</string>
+    <!-- 0.6.0 -->
+    <string name="ringtone">صدای زنگ</string>
+    <string name="tone_classic">میوی کلاسیک</string>
+    <string name="tone_young">گربه‌ی جوان</string>
+    <string name="tone_tiny">بچه‌گربه‌ی کوچولو</string>
+    <string name="tone_soft">میوی آروم</string>
+    <string name="tone_siamese">سیامی</string>
+    <string name="tone_pleading">التماس</string>
+    <string name="tone_impatient">بی‌قرار</string>
+    <string name="tone_custom">صدای خودم</string>
+    <string name="tone_record">ضبط</string>
+    <string name="tone_file">انتخاب فایل</string>
+    <string name="tone_hint">صدای خودت می‌تونه تا ۳۰ ثانیه باشه: همین‌جا ضبطش کن یا یه فایل WAV، MP3، OGG یا M4A انتخاب کن.</string>
+    <string name="tone_saved">صدای زنگ ذخیره شد</string>
+    <string name="tone_too_long">این صدا بیشتر از ۳۰ ثانیه‌ست. یه صدای کوتاه‌تر انتخاب کن.</string>
+    <string name="tone_not_audio">این فایل به‌عنوان صدا خونده نشد.</string>
+    <string name="tone_recorded">ضبط شد. گوش کن و ذخیره کن.</string>
+    <string name="tone_tap_to_record">بزن تا ضبط بشه، تا ۳۰ ثانیه</string>
 </resources>

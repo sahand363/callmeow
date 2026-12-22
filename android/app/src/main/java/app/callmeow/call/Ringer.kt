@@ -31,7 +31,7 @@ object Ringer {
             }
         }
         if (mode == AudioManager.RINGER_MODE_NORMAL) {
-            play(c, AudioAttributes.USAGE_NOTIFICATION_RINGTONE, 1f)
+            play(c, AudioAttributes.USAGE_NOTIFICATION_RINGTONE, 1f, ringtone = true)
         }
     }
 
@@ -40,7 +40,7 @@ object Ringer {
         play(c, AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING, 0.35f)
     }
 
-    private fun play(c: Context, usage: Int, volume: Float) {
+    private fun play(c: Context, usage: Int, volume: Float, ringtone: Boolean = false) {
         try {
             player = MediaPlayer().apply {
                 setAudioAttributes(
@@ -49,9 +49,13 @@ object Ringer {
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                         .build(),
                 )
-                val afd = c.resources.openRawResourceFd(R.raw.meow)
-                setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-                afd.close()
+                // incoming calls ring with the chosen tone (0.6.0); ringback stays the classic meow
+                if (!ringtone || !Ringtones.setSource(c, this)) {
+                    if (ringtone) reset()
+                    val afd = c.resources.openRawResourceFd(R.raw.meow)
+                    setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                    afd.close()
+                }
                 isLooping = true
                 setVolume(volume, volume)
                 prepare()

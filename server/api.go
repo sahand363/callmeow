@@ -573,29 +573,42 @@ func handleMessages(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 // ---- calls ----
 
 // handleICE returns ICE servers with short-lived coturn credentials (TURN REST API).
+// GET /api/ice?peer=ID: when this user or the peer is behind a relay (0.6.0), both get that
+// relay's TURN only, so the call meets on the relay and no other address is exchanged.
 func handleICE(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 	c := getCfg()
 	host := c.Domain
 	if host == "" {
 		host = c.PublicIP
 	}
+	turnPort, tlsPort := c.TurnPort, c.TurnTLSPort
+	relayOnly := c.RelayOnly
+	rl := relayFor(r)
+	if rl == nil {
+		if peer, _ := strconv.ParseInt(r.URL.Query().Get("peer"), 10, 64); peer > 0 && canTalk(u.ID, peer) {
+			rl = relayByID(hub.relayOf(peer))
+		}
+	}
+	if rl != nil && rl.TurnPort > 0 {
+		host, turnPort, tlsPort, relayOnly = rl.IP, rl.TurnPort, 0, true
+	}
 	user := fmt.Sprintf("%d:%d", time.Now().Add(12*time.Hour).Unix(), u.ID)
 	mac := hmac.New(sha1.New, []byte(c.TurnSecret))
 	mac.Write([]byte(user))
 	pass := base64.StdEncoding.EncodeToString(mac.Sum(nil))
 	urls := []string{
-		fmt.Sprintf("turn:%s:%d?transport=udp", host, c.TurnPort),
-		fmt.Sprintf("turn:%s:%d?transport=tcp", host, c.TurnPort),
+		fmt.Sprintf("turn:%s:%d?transport=udp", host, turnPort),
+		fmt.Sprintf("turn:%s:%d?transport=tcp", host, turnPort),
 	}
-	if c.TurnTLSPort > 0 && c.Domain != "" && c.CertFile != "" {
-		urls = append(urls, fmt.Sprintf("turns:%s:%d?transport=tcp", host, c.TurnTLSPort))
+	if tlsPort > 0 && c.Domain != "" && c.CertFile != "" {
+		urls = append(urls, fmt.Sprintf("turns:%s:%d?transport=tcp", host, tlsPort))
 	}
 	servers := []map[string]any{{"urls": urls, "username": user, "credential": pass}}
-	if !c.RelayOnly {
-		servers = append(servers, map[string]any{"urls": []string{fmt.Sprintf("stun:%s:%d", host, c.TurnPort)}})
+	if !relayOnly {
+		servers = append(servers, map[string]any{"urls": []string{fmt.Sprintf("stun:%s:%d", host, turnPort)}})
 	}
 	policy := "all"
-	if c.RelayOnly {
+	if relayOnly {
 		policy = "relay"
 	}
 	writeJSON(w, 200, map[string]any{"ice_servers": servers, "transport_policy": policy, "max_video_kbps": c.MaxVideoKbps})

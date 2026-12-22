@@ -166,7 +166,7 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
         replyTo = null
     }
     // a recording reaching the 15 minute cap is sent as it is
-    LaunchedEffect(recElapsed >= VoiceRecorder.MAX_MS) { if (recElapsed >= VoiceRecorder.MAX_MS) sendRecording() }
+    LaunchedEffect(recElapsed >= VoiceRecorder.maxMs) { if (recElapsed >= VoiceRecorder.maxMs && recording) sendRecording() }
     // leaving the chat throws away an unsent recording and stops playback
     DisposableEffect(peer) { onDispose { VoiceRecorder.cancel(); VoicePlayer.stop() } }
     LaunchedEffect(peer) {

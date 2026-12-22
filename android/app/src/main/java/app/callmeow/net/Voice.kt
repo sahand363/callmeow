@@ -36,20 +36,31 @@ object VoiceRecorder {
 
     val recording: Boolean get() = recorder != null
 
-    fun start(ctx: Context): Boolean {
+    /** The longest the current recording may get. */
+    var maxMs = MAX_MS
+        private set
+
+    /**
+     * Starts recording. Voice messages use the call microphone (echo-cancelled speech, small);
+     * a ringtone ([music]) uses the plain microphone at a higher bitrate and stops at 30 s.
+     */
+    fun start(ctx: Context, limitMs: Long = MAX_MS, music: Boolean = false): Boolean {
         if (recorder != null) return true
         VoicePlayer.stop()
         val dir = File(ctx.cacheDir, "voice").apply { mkdirs() }
         val f = File(dir, "voice_${System.currentTimeMillis()}.m4a")
+        maxMs = limitMs
         val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(ctx) else @Suppress("DEPRECATION") MediaRecorder()
         return try {
-            r.setAudioSource(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+            r.setAudioSource(if (music) MediaRecorder.AudioSource.MIC else MediaRecorder.AudioSource.VOICE_COMMUNICATION)
             r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
             r.setAudioChannels(1)
             r.setAudioSamplingRate(44100)
-            r.setAudioEncodingBitRate(48_000)
-            r.setMaxDuration(MAX_MS.toInt())
+            r.setAudioEncodingBitRate(if (music) 128_000 else 48_000)
+            // a little past the limit: the app stops it itself at the limit, so stop() never
+            // runs on a recorder that already stopped on its own
+            r.setMaxDuration((limitMs + 2000).toInt())
             r.setOutputFile(f.absolutePath)
             r.prepare()
             r.start()
@@ -84,7 +95,7 @@ object VoiceRecorder {
             f?.delete()
             return null
         }
-        return f to ms.coerceAtMost(MAX_MS)
+        return f to ms.coerceAtMost(maxMs)
     }
 
     fun cancel() {

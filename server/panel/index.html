@@ -76,6 +76,7 @@ th{color:var(--mute);font-weight:500;font-size:12px;text-transform:uppercase;let
     <div class="tab on" data-t="users">Users</div>
     <div class="tab" data-t="blocks">Blocks</div>
     <div class="tab" data-t="settings">Settings</div>
+    <div class="tab" data-t="relays">Relays</div>
     <div class="tab" data-t="app">App</div>
   </div>
 
@@ -99,6 +100,18 @@ th{color:var(--mute);font-weight:500;font-size:12px;text-transform:uppercase;let
     <div class="row"><div>Keep files for (days)<small>Older photos and files are deleted from disk; the message stays as “file expired”. Default 60.</small></div><input type="number" id="s_ret" min="1" style="width:110px"></div>
     <div class="row"><div style="flex:1">SMS gateway URL<small>HTTP GET with {phone} and {code} placeholders.</small><input type="url" id="s_smsurl" placeholder="https://sms.example.com/send?to={phone}&text={code}" style="margin-top:8px"></div></div>
     <div style="margin-top:14px"><button class="btn" onclick="saveSettings()">Save</button></div>
+  </div>
+
+  <div id="t-relays" class="card hide">
+    <div style="color:var(--mute);font-size:14px;margin-bottom:12px">A relay is a small server in another country. People there connect to the relay's address and never see this server's IP or domain. Calls with them meet on the relay.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+      <input id="r_ip" type="text" placeholder="Relay server IP, e.g. 203.0.113.7" style="flex:2;min-width:200px">
+      <input id="r_name" type="text" placeholder="Name, e.g. UK" style="flex:1;min-width:120px">
+      <button class="btn" onclick="addRelay()">Add relay</button>
+    </div>
+    <div class="err" id="rerr"></div>
+    <table><thead><tr><th>Relay</th><th>Status</th><th>Address for users</th><th>Install on the relay</th><th></th></tr></thead><tbody id="relays"></tbody></table>
+    <div style="color:var(--mute);font-size:13px;margin-top:12px">Run the install command as root on the relay (Ubuntu 20.04+). It checks which ports are free there. The relay must reach this server, and people here must reach the relay for calls with people abroad.</div>
   </div>
 
   <div id="t-app" class="card hide">
@@ -143,9 +156,21 @@ async function loadSettings(){const s=await api('settings');SRV=s.server_url;$('
 async function saveSettings(){await api('settings',{method:'POST',body:{relay_only:$('#s_relay').checked,max_video_kbps:+$('#s_kbps').value,registration_open:$('#s_reg').checked,
  auto_block_rejects:+$('#s_ab').value,sms_enabled:$('#s_sms').checked,sms_provider_url:$('#s_smsurl').value,
  max_file_mb:+$('#s_maxmb').value,weekly_quota_gb:+$('#s_quota').value,file_retention_days:+$('#s_ret').value}});toast('Saved');loadSettings()}
-function copy(t){navigator.clipboard.writeText(t);toast('Copied')}
+let RELAYS=[];
+async function loadRelays(o){try{RELAYS=await api('relays',o)}catch(e){$('#rerr').textContent=({invalid_ip:'That is not an IP address',relay_exists:'This relay is already added',same_as_server:'That is this server\'s own IP',invalid_name:'Use letters, numbers, spaces, . _ -'})[e]||e;return}
+ $('#rerr').textContent='';
+ $('#relays').innerHTML=RELAYS.length?RELAYS.map((x,i)=>`<tr><td><b>${esc(x.name)||'Relay'}</b><small style="display:block;color:var(--mute)">${esc(x.ip)}</small></td>
+ <td><span class="dot ${x.online?'on':''}"></span>${x.online?'Online':(x.last_seen?'Offline since '+d(x.last_seen):'Not installed yet')}${x.version?'<small style="display:block;color:var(--mute)">v'+esc(x.version)+'</small>':''}</td>
+ <td class="mono">${x.address?esc(x.address)+' <button class="btn g s" onclick="copy(RELAYS['+i+'].address)">Copy</button>':'<span style="color:var(--mute)">after install</span>'}</td>
+ <td><button class="btn s" onclick="copy(RELAYS[${i}].command)">Copy command</button></td>
+ <td><button class="btn d s" onclick="delRelay(${i})">Remove</button></td></tr>`).join(''):'<tr><td colspan=5 class="empty">No relays yet</td></tr>'}
+async function addRelay(){await loadRelays({method:'POST',body:{ip:$('#r_ip').value.trim(),name:$('#r_name').value.trim()}});if(!$('#rerr').textContent){$('#r_ip').value='';$('#r_name').value='';toast('Added. Copy the install command.')}}
+async function delRelay(i){const x=RELAYS[i];if(!confirm('Remove relay '+(x.name||x.ip)+'? People using its address lose their connection.'))return;
+ const r=await fetch('api/relays?id='+encodeURIComponent(x.id),{method:'DELETE',credentials:'same-origin'});RELAYS=await r.json();loadRelays()}
+function copy(t){if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(t).then(()=>toast('Copied'));return}
+ const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy');toast('Copied')}catch(e){prompt('Copy this:',t)}a.remove()}
 document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x==t));
- ['users','blocks','settings','app'].forEach(n=>$('#t-'+n).classList.toggle('hide',n!=t.dataset.t));if(t.dataset.t=='blocks')loadBlocks()});
+ ['users','blocks','settings','relays','app'].forEach(n=>$('#t-'+n).classList.toggle('hide',n!=t.dataset.t));if(t.dataset.t=='blocks')loadBlocks();if(t.dataset.t=='relays')loadRelays()});
 async function boot(){try{await loadStats();show('app');loadUsers();loadSettings();setInterval(loadStats,10000)}catch(e){}}
 boot();
 </script>

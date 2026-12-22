@@ -19,7 +19,7 @@ import (
 )
 
 // Version is set at build time (-ldflags "-X main.Version=0.4.0"); this is the fallback.
-var Version = "0.5.0"
+var Version = "0.6.0"
 
 //go:embed panel
 var panelFS embed.FS
@@ -32,7 +32,11 @@ usage:
   callmeow-server set KEY VALUE         set a config value (domain, public_ip, cert_file, key_file, listen, relay_only, turn_port, turn_tls_port,
                                         max_file_mb, weekly_quota_gb, file_retention_days)
   callmeow-server info                  print panel URL and status as JSON
-  callmeow-server version`)
+  callmeow-server version
+relay (on a relay machine, see relay.sh):
+  callmeow-server relay-init TOKEN PORT TURN_PORT CONFIG
+  callmeow-server relay CONFIG          pass connections through to the main server
+  callmeow-server relay-check CONFIG    can the relay reach the main server?`)
 }
 
 func main() {
@@ -41,6 +45,26 @@ func main() {
 	}
 	if len(os.Args) < 2 {
 		usage()
+		return
+	}
+	// relay commands run on another machine and never touch the main config
+	switch os.Args[1] {
+	case "relay-init":
+		relayInit(os.Args[2:])
+		return
+	case "relay":
+		if len(os.Args) != 3 {
+			usage()
+			os.Exit(1)
+		}
+		runRelay(os.Args[2])
+		return
+	case "relay-check":
+		if len(os.Args) != 3 {
+			usage()
+			os.Exit(1)
+		}
+		relayCheck(os.Args[2])
 		return
 	}
 	var err error
@@ -228,6 +252,7 @@ func routes(pp string) *http.ServeMux {
 	mux.HandleFunc("POST /api/files", auth(handleUpload))
 	mux.HandleFunc("GET /api/files/{id}", auth(handleDownload))
 	mux.HandleFunc("GET /api/app", handleAppInfo)
+	mux.HandleFunc("POST /api/relay/hello", handleRelayHello)
 	mux.HandleFunc("/ws", handleWS)
 	mux.HandleFunc("GET /download/callmeow.apk", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/vnd.android.package-archive")
@@ -243,6 +268,7 @@ func routes(pp string) *http.ServeMux {
 	mux.HandleFunc("POST "+pp+"/api/user", adminAuth(handleAdminUser))
 	mux.HandleFunc(pp+"/api/settings", adminAuth(handleAdminSettings))
 	mux.HandleFunc(pp+"/api/blocks", adminAuth(handleAdminBlocks))
+	mux.HandleFunc(pp+"/api/relays", adminAuth(handleAdminRelays))
 	sub, _ := fs.Sub(panelFS, "panel")
 	mux.Handle(pp+"/", http.StripPrefix(pp+"/", http.FileServer(http.FS(sub))))
 	mux.HandleFunc("GET "+pp, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, pp+"/", http.StatusFound) })
@@ -260,6 +286,11 @@ func securityHeaders(h http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		if strings.HasPrefix(r.URL.Path, getCfg().PanelPath) {
+			// the panel is never reachable through a relay: people abroad must not find it
+			if relayFor(r) != nil {
+				http.NotFound(w, r)
+				return
+			}
 			w.Header().Set("X-Frame-Options", "DENY")
 		}
 		h.ServeHTTP(w, r)

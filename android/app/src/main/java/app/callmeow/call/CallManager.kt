@@ -303,7 +303,8 @@ object CallManager {
 
     private suspend fun preparePeer(video: Boolean): Boolean {
         val ice = try {
-            Api.obj("/api/ice")
+            // the peer tells the server whether to meet on a relay (0.6.0)
+            Api.obj("/api/ice?peer=" + (ui.value.peer?.id ?: 0))
         } catch (e: Exception) {
             return false
         }

@@ -37,6 +37,7 @@ The menu sets the panel login, gets an SSL certificate (port 80 is freed for abo
 - Chat with reply, edit and delete-for-everyone, read ticks and typing.
 - Photos and files (Telegram-like): up to 100 MB each, 200 GB per user per week, kept 60 days.
 - Voice and video calls (WebRTC) relayed through your own TURN server by default.
+- Voice messages, BUZZ, a choice of meow ringtones or your own (up to 30 s).
 - English and Persian (RTL).
 
 ## Photos and files
@@ -46,6 +47,27 @@ The menu sets the panel login, gets an SSL certificate (port 80 is freed for abo
 - Delete for everyone deletes the file from disk too. The panel shows each user's storage and this week's usage.
 - Plan disk space: the server does not reserve any. If you put CallMeow behind nginx, set `client_max_body_size 100m;` (or your limit) and `proxy_request_buffering off;`.
 - Backups from the menu cover users and messages, not the files themselves.
+
+## Relays (people abroad)
+A relay is a small server in another country. People there use the relay's address as their server address in the app; it passes them through to your main server, whose IP and domain they never see. Calls with them meet on the relay's own TURN server, so neither side learns the other's or the main server's address. People in the main server's country keep connecting to it directly.
+
+1. Panel → Relays → enter the relay server's IP (and a name) → Add relay → Copy command.
+2. Run the command as root on the relay (Ubuntu 20.04+ or Debian):
+   ```bash
+   bash <(curl -fsSL https://raw.githubusercontent.com/sahand363/callmeow/main/relay.sh) TOKEN
+   ```
+   It installs `callmeow-relay` and its own coturn (`callmeow-relay-turn`), picks free ports (anything already listening is left alone), opens them in ufw and checks that the main server answers.
+3. Within a minute the panel shows the relay online with the address to give people, e.g. `203.0.113.7:8443`.
+
+Needs: the relay can reach the main server's app port; people in the main country can reach the relay's TURN port and UDP media ports for calls with people abroad. The panel is never reachable through a relay. Update the app on both sides: older apps can't meet on a relay.
+
+The token holds the TURN secret: keep it private. Removing a relay in the panel cuts off everyone using its address.
+
+## Ringtones
+Built-in meows are real cat recordings from Wikimedia Commons, all public domain or CC0:
+"Maullido de gata hembra joven" by George Miquilena (CC0; also pitched up for "Tiny kitten"), "Meow of a Siamese cat" by freemaster2 (CC0),
+"2015-11-24 νιαούρισμα" by Tsester (CC0), "Meow of a pleading cat" and "GettingOutImpatient" by Heismark (public domain).
+Users can also record their own ringtone or pick a sound file, up to 30 seconds.
 
 ## Release
 1. Add two repository secrets once (Settings > Secrets and variables > Actions): `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD`, so every APK is signed with the same key and updates install over the old one.

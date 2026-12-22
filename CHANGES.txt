@@ -1,25 +1,17 @@
-CallMeow 0.5.0 - changed files only (copy over the repo, same paths)
+CallMeow 0.6.0 - files changed since 0.5.0 (copy over the repo, same paths)
+Apply 0.5.0 first if you haven't. Then commit and publish a release with tag v0.6.0.
+Update the server first, then the app (both sides of a call need 0.6.0 to meet on a relay).
 
-Release: commit, then publish a GitHub release with tag v0.5.0.
+1. Relays (people abroad)
+   - Panel -> Relays: enter the relay IP + name -> Add relay -> Copy command.
+   - Run that command as root on the relay server. relay.sh installs callmeow-relay + its own coturn,
+     picks free ports (leaves anything already listening alone), opens ufw, checks the main server answers.
+   - The panel then shows the address to give people abroad (relay-IP:port). They type it as the server address.
+   - Via a relay: no main-server IP/domain is ever sent to them, calls use only the relay's TURN,
+     ICE candidates with other addresses are removed, and the panel returns 404.
+   - The person in Iran calling them also meets on the relay's TURN, so they need to reach the relay.
+2. Ringtones: 7 meows (real cat recordings, CC0 / public domain, credits in README),
+   record your own up to 30 s, or pick a WAV/MP3/OGG/M4A up to 30 s. Settings -> Ringtone.
+   Outgoing ringback stays the classic meow.
 
-1. Voice messages
-   - Empty message box: the send button becomes a mic. Tap to record, tap send to send, trash to discard. Max 15 min.
-   - Server: /api/files accepts kind=voice for audio files and keeps duration_ms (new column files.duration_ms, added automatically on start).
-2. Country code
-   - Sign-in screen has a country code picker, filled from the SIM / network / phone region. Numbers always go to the server as +<code><number>.
-   - Adding a friend uses your own number's country code.
-3. Background notification
-   - New Settings item "Hide the connection notification" opens Android's settings for that channel; calls still ring when it is off.
-   - The in-call notification has its own channel now, so hiding the connection notification never hides it.
-4. BUZZ
-   - Also in the attach (paperclip) menu, besides the vibrate icon at the top of the chat.
-
-Files:
-  VERSION, server/main.go, android/app/build.gradle.kts   version 0.5.0
-  server/files.go, server/db.go, server/api.go             voice messages
-  server/voice_test.go                                     new test
-  android/.../net/Voice.kt, net/Phones.kt                  new
-  android/.../net/Files.kt, Models.kt, Notifier.kt, Store.kt
-  android/.../ui/ChatScreen.kt, Media.kt, MoreScreens.kt, SetupScreen.kt
-  android/app/src/main/res/values/strings.xml, values-fa/strings.xml
-changes.patch is the same thing as one git diff (git apply changes.patch).
+New files: relay.sh, server/relay.go, server/relay_test.go, call/Ringtones.kt, ui/RingtoneDialog.kt, res/raw/meow_*.ogg
