@@ -224,6 +224,7 @@ type adminSettings struct {
 	WeeklyQuotaGB    *int    `json:"weekly_quota_gb"`
 	RetentionDays    *int    `json:"file_retention_days"`
 	MaxRoomSize      *int    `json:"max_room_size"`
+	SavedQuotaMB     *int    `json:"saved_quota_mb"`
 }
 
 func handleAdminSettings(w http.ResponseWriter, r *http.Request) {
@@ -263,6 +264,9 @@ func handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			if s.MaxRoomSize != nil && *s.MaxRoomSize >= 2 && *s.MaxRoomSize <= maxMaxRoomSize {
 				c.MaxRoomSize = *s.MaxRoomSize
+			}
+			if s.SavedQuotaMB != nil && *s.SavedQuotaMB >= 1 && *s.SavedQuotaMB <= 100000 {
+				c.SavedQuotaMB = *s.SavedQuotaMB
 			}
 		})
 	}

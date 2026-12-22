@@ -1,15 +1,25 @@
-CallMeow 0.7.1 - files changed since 0.7.0 (copy over the repo, same paths)
-Apply 0.7.0 first. Commit, publish release tag v0.7.1.
-Order: 1) update the main server  2) on the relay, run the install command from the panel again
-(it downloads the new release)  3) the app update is optional (only the version number changed).
+CallMeow 0.8.0 - files changed since 0.7.1 (copy over the repo, same paths)
+Apply 0.7.0 and 0.7.1 first. Commit, release tag v0.8.0. Server first, then the app.
 
-Fix: calls with someone behind a relay stayed on "Connecting"
-- Before: the phone in Iran had to reach the relay abroad directly for the call audio/video.
-- Now: the relay keeps 4 spare connections open to the main server (the same direction that
-  already works and shows Online). The Iran phone sends its TURN (TCP) to the main server's
-  app port, and the main server passes it through one of those connections to the relay's coturn.
-- The call still meets on the relay, so the person abroad still never sees the main server's IP.
-- Group calls use the same path for people behind a relay.
-- No new ports. If the relay is still 0.7.0, everything falls back to the old behaviour.
-- Tested here end to end: a WebRTC call from "Iran" through the app port and the tunnel to a
-  TURN server on the "relay" connects, and normal HTTP still works on the same port.
+DELETE these files from the repo (removed ringtones):
+  android/app/src/main/res/raw/meow_young.ogg
+  android/app/src/main/res/raw/meow_tiny.ogg
+  android/app/src/main/res/raw/meow_soft.ogg
+  android/app/src/main/res/raw/meow_siamese.ogg
+  android/app/src/main/res/raw/meow_impatient.ogg
+
+Saved Messages
+- First row on the Chats tab. A chat with yourself: text, photos, files, voice, stickers.
+- Its own space: 200 MB per user by default (panel -> Settings -> "Saved Messages space"),
+  separate from the weekly upload quota. The top of the chat shows "X of 200 MB" with a bar
+  (red above 90%). Files there never expire; deleting a message frees its space.
+- Synced to every phone signed in to the same account. Nobody else can open those files.
+
+BUZZ now plays a two-note doorbell chime (res/raw/doorbell.ogg, made for CallMeow).
+
+Ringtones: only the classic meow (default) and Pleading are left. Anyone who had picked a
+removed one is moved back to the classic meow automatically.
+
+Server tests pass (new: saved_test.go, and the app socket through a relay in relay_test.go).
+The Android build was NOT compiled here (the build machine ran out of memory); GitHub Actions
+compiles it. If the build fails, send the error line.

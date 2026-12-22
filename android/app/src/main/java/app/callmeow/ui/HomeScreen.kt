@@ -285,11 +285,25 @@ private fun ChatList(friends: List<Friend>, openChat: (Long) -> Unit) {
             scope.launch { runCatching { Store.mute(f.user.id, until) } }
         }
     }
-    if (friends.isEmpty()) {
-        Empty(stringResource(R.string.no_friends))
-        return
-    }
     LazyColumn(Modifier.fillMaxSize()) {
+        // Saved Messages (0.8.0), always first
+        item(key = "saved") {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { openChat(app.callmeow.net.Prefs.myId) }
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SavedAvatar(52.dp)
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.saved_messages), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                    Text(stringResource(R.string.saved_messages_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp, maxLines = 1)
+                }
+            }
+        }
+        if (friends.isEmpty()) item(key = "empty") { Empty(stringResource(R.string.no_friends)) }
         items(friends, key = { it.user.id }) { f ->
             Box {
             DropdownMenu(menuFor == f.user.id, { menuFor = null }) {

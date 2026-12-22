@@ -58,8 +58,16 @@ func weekStart(t time.Time) time.Time {
 // share of the quota straight away.
 func weekUsed(uid int64, at time.Time) int64 {
 	var n int64
-	_ = db.QueryRow(`SELECT COALESCE(SUM(size),0) FROM files WHERE owner_id=? AND created_at>=?`,
+	// Saved Messages have their own space (savedUsed) and don't count here
+	_ = db.QueryRow(`SELECT COALESCE(SUM(size),0) FROM files WHERE owner_id=? AND peer_id<>owner_id AND created_at>=?`,
 		uid, weekStart(at).UnixMilli()).Scan(&n)
+	return n
+}
+
+// savedUsed is what uid keeps in Saved Messages (0.8.0), against savedQuotaBytes.
+func savedUsed(uid int64) int64 {
+	var n int64
+	_ = db.QueryRow(`SELECT COALESCE(SUM(size),0) FROM files WHERE owner_id=? AND peer_id=owner_id`, uid).Scan(&n)
 	return n
 }
 
@@ -79,6 +87,7 @@ func fileLimits(uid int64) map[string]any {
 		"max_bytes": c.maxFileBytes(), "week_quota": c.weeklyQuotaBytes(), "week_used": used,
 		"week_remaining": max(c.weeklyQuotaBytes()-used, 0), "resets_at": weekStart(t).AddDate(0, 0, 7).UnixMilli(),
 		"retention_days": int(c.retention() / (24 * time.Hour)),
+		"saved_quota":    c.savedQuotaBytes(), "saved_used": savedUsed(uid),
 	}
 }
 
@@ -123,17 +132,23 @@ func handleUpload(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 	q := r.URL.Query()
 	to, _ := strconv.ParseInt(q.Get("to"), 10, 64)
 	replyTo, _ := strconv.ParseInt(q.Get("reply_to"), 10, 64)
-	if !canTalk(u.ID, to) {
+	if !canMessage(u.ID, to) {
 		fail(w, 403, "not_allowed")
 		return
 	}
 	c := getCfg()
+	saved := to == u.ID
 	maxBytes, quota := c.maxFileBytes(), c.weeklyQuotaBytes()
+	used := func() int64 { return weekUsed(u.ID, time.Now()) }
+	if saved { // Saved Messages: a fixed space of its own, freed by deleting
+		quota = c.savedQuotaBytes()
+		used = func() int64 { return savedUsed(u.ID) }
+	}
 	if r.ContentLength > maxBytes {
 		writeJSON(w, 413, map[string]any{"error": "file_too_large", "max_bytes": maxBytes})
 		return
 	}
-	remaining := quota - weekUsed(u.ID, time.Now())
+	remaining := quota - used()
 	if remaining <= 0 || r.ContentLength > remaining {
 		quotaError(w, remaining, quota)
 		return
@@ -196,7 +211,7 @@ func handleUpload(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 
 	uploadMu.Lock()
 	t := now()
-	if used := weekUsed(u.ID, time.Now()); used+n > quota {
+	if used := used(); used+n > quota {
 		uploadMu.Unlock()
 		quotaError(w, quota-used, quota)
 		return
@@ -223,6 +238,13 @@ func handleUpload(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 	ok = true
 
 	m := mustMsg(mid)
+	if saved {
+		_, _ = db.Exec(`UPDATE messages SET delivered=1, read=1 WHERE id=?`, mid)
+		m = mustMsg(mid)
+		hub.send(u.ID, map[string]any{"type": "msg_new", "ref": q.Get("ref"), "message": m})
+		writeJSON(w, 200, map[string]any{"message": m})
+		return
+	}
 	if hub.send(to, map[string]any{"type": "msg_new", "message": m}) {
 		_, _ = db.Exec(`UPDATE messages SET delivered=1 WHERE id=?`, mid)
 		m = mustMsg(mid)
@@ -317,7 +339,8 @@ func deleteUserFiles(uid int64) {
 // Their messages stay and show "file expired". Returns how many files went.
 func expireFiles(at time.Time) int {
 	cut := at.Add(-getCfg().retention()).UnixMilli()
-	ids := collectIDs(`SELECT id FROM files WHERE created_at<?`, cut)
+	// Saved Messages keep their files until the owner deletes them
+	ids := collectIDs(`SELECT id FROM files WHERE created_at<? AND peer_id<>owner_id`, cut)
 	// orphans: message deleted (or never written, e.g. a crash mid-upload more than a day ago)
 	ids = append(ids, collectIDs(`SELECT f.id FROM files f LEFT JOIN messages m ON m.id=f.message_id
 		WHERE (f.message_id>0 AND (m.id IS NULL OR m.deleted=1)) OR (f.message_id=0 AND f.created_at<?)`,

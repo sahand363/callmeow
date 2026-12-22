@@ -632,6 +632,11 @@ func handleICE(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 	writeJSON(w, 200, map[string]any{"ice_servers": servers, "transport_policy": policy, "max_video_kbps": c.MaxVideoKbps})
 }
 
+// GET /api/saved: how full my Saved Messages are (0.8.0).
+func handleSaved(w http.ResponseWriter, r *http.Request, u *ctxUser) {
+	writeJSON(w, 200, map[string]any{"used": savedUsed(u.ID), "quota": getCfg().savedQuotaBytes()})
+}
+
 func handleCallHistory(w http.ResponseWriter, r *http.Request, u *ctxUser) {
 	rows, err := db.Query(`SELECT id, caller, callee, video, status, started_at, answered_at, ended_at FROM calls
 		WHERE caller=? OR callee=? ORDER BY id DESC LIMIT 100`, u.ID, u.ID)

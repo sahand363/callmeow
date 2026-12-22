@@ -91,6 +91,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import app.callmeow.net.Files
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.IntOffset
@@ -115,7 +116,9 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
     val scope = rememberCoroutineScope()
     val friends by Store.friends.collectAsState()
     val friend = friends.firstOrNull { it.user.id == peer }
-    val user = friend?.user ?: User(peer, "", "", "", false, 0)
+    val saved = peer == app.callmeow.net.Prefs.myId // Saved Messages (0.8.0): a chat with myself
+    val user = friend?.user ?: User(peer, "", if (saved) stringResource(R.string.saved_messages) else "", "", false, 0)
+    val savedSpace by Store.saved.collectAsState()
     val messages by Store.chat(peer).collectAsState()
     val typingMap by Store.typing.collectAsState()
     var text by remember { mutableStateOf("") }
@@ -203,6 +206,7 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
         onDispose { if (Store.openChat == peer) Store.openChat = 0 }
     }
     LaunchedEffect(peer) { runCatching { Store.loadChat(peer) } }
+    LaunchedEffect(peer) { if (saved) Store.refreshSaved() }
     LaunchedEffect(messages.size) {
         if (MeowApp.inForeground) Store.markRead(peer)
         if (messages.isNotEmpty()) list.animateScrollToItem(0)
@@ -222,11 +226,12 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
                 navigationIcon = { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.back)) } },
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CatAvatar(peer, 40.dp, online = user.online)
+                        if (saved) SavedAvatar(40.dp) else CatAvatar(peer, 40.dp, online = user.online)
                         Spacer(Modifier.width(10.dp))
                         Column {
                             Text(user.display, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
+                            if (saved) SavedSpace(savedSpace.first, savedSpace.second)
+                            else Text(
                                 when {
                                     isTyping -> stringResource(R.string.typing)
                                     user.online -> stringResource(R.string.online)
@@ -240,7 +245,7 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
                     }
                 },
                 actions = {
-                    if (friend != null && !friend.blocked) {
+                    if (friend != null && !friend.blocked && !saved) {
                         IconButton(onClick = { Store.buzz(peer) }) { Icon(Icons.Rounded.Vibration, stringResource(R.string.buzz)) }
                         IconButton(onClick = { call(user, false) }) { Icon(Icons.Rounded.Call, stringResource(R.string.voice_call)) }
                         IconButton(onClick = { call(user, true) }) { Icon(Icons.Rounded.Videocam, stringResource(R.string.video_call)) }
@@ -248,12 +253,12 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Rounded.MoreVert, null) }
                         DropdownMenu(menu, { menu = false }) {
-                            DropdownMenuItem(
+                            if (!saved) DropdownMenuItem(
                                 text = { Text(stringResource(if (friend?.blocked == true) R.string.unblock else R.string.block)) },
                                 onClick = { menu = false; confirm = if (friend?.blocked == true) "unblock" else "block" },
                             )
                             DropdownMenuItem(text = { Text(stringResource(R.string.clear_chat)) }, onClick = { menu = false; confirm = "clear" })
-                            DropdownMenuItem(text = { Text(stringResource(R.string.remove_friend)) }, onClick = { menu = false; confirm = "remove" })
+                            if (!saved) DropdownMenuItem(text = { Text(stringResource(R.string.remove_friend)) }, onClick = { menu = false; confirm = "remove" })
                         }
                     }
                 },
@@ -365,7 +370,7 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
                             leadingIcon = { Icon(Icons.AutoMirrored.Rounded.InsertDriveFile, null) },
                             onClick = { attachMenu = false; pickFiles.launch("*/*") },
                         )
-                        DropdownMenuItem(
+                        if (!saved) DropdownMenuItem(
                             text = { Text(stringResource(R.string.buzz_menu)) },
                             leadingIcon = { Icon(Icons.Rounded.Vibration, null) },
                             onClick = { attachMenu = false; Store.buzz(peer) },
@@ -471,7 +476,7 @@ fun ChatScreen(peer: Long, back: () -> Unit, call: (User, Boolean) -> Unit) {
     }
     androidx.activity.compose.BackHandler(enabled = panel) { panel = false }
     viewing?.let { ImageViewer(it, onDismiss = { viewing = null }, onSave = save) }
-    uploadError?.let { UploadErrorDialog(it) { uploadError = null } }
+    uploadError?.let { UploadErrorDialog(it, saved = saved) { uploadError = null } }
 
     confirm?.let { what ->
         AlertDialog(
@@ -702,4 +707,38 @@ internal fun DeleteDialog(close: () -> Unit, onDelete: () -> Unit) {
         confirmButton = { TextButton(onClick = { close(); onDelete() }) { Text(stringResource(R.string.delete), color = Berry) } },
         dismissButton = { TextButton(onClick = close) { Text(stringResource(R.string.cancel)) } },
     )
+}
+
+
+/** The Saved Messages picture: a bookmark instead of a cat. */
+@Composable
+fun SavedAvatar(size: androidx.compose.ui.unit.Dp) {
+    Box(
+        Modifier
+            .size(size)
+            .clip(androidx.compose.foundation.shape.CircleShape)
+            .background(MaterialTheme.colorScheme.primary),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Rounded.Bookmark, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(size * 0.55f))
+    }
+}
+
+/** "12.3 MB of 200 MB" with a thin bar that turns red near the end. */
+@Composable
+private fun SavedSpace(used: Long, quota: Long) {
+    val frac = if (quota > 0) (used.toFloat() / quota).coerceIn(0f, 1f) else 0f
+    Column(Modifier.width(160.dp)) {
+        Text(
+            stringResource(R.string.saved_space, app.callmeow.net.DataUsage.format(used), app.callmeow.net.DataUsage.format(quota)),
+            fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(3.dp))
+        androidx.compose.material3.LinearProgressIndicator(
+            progress = { frac },
+            modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
+            color = if (frac > 0.9f) Berry else MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+        )
+    }
 }

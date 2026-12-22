@@ -38,7 +38,7 @@ The menu sets the panel login, gets an SSL certificate (port 80 is freed for abo
 - Chat with reply, edit and delete-for-everyone, read ticks and typing.
 - Photos and files (Telegram-like): up to 100 MB each, 200 GB per user per week, kept 60 days.
 - Voice and video calls (WebRTC) relayed through your own TURN server by default.
-- Voice messages, BUZZ, a choice of meow ringtones or your own (up to 30 s).
+- Voice messages, BUZZ (doorbell chime), Saved Messages (200 MB of your own space by default), meow ringtones or your own (up to 30 s).
 - English and Persian (RTL).
 
 ## Photos and files
@@ -73,9 +73,8 @@ Up to 8 people by default (panel → Settings, 2 to 16). The server forwards eve
 Media uses UDP on the app's port number (8443/udp by default): open it in your provider's firewall. Server bandwidth grows with the square of the people: 8 people on video is roughly 8 × 7 × 0.6 Mbit/s ≈ 34 Mbit/s out.
 
 ## Ringtones
-Built-in meows are real cat recordings from Wikimedia Commons, all public domain or CC0:
-"Maullido de gata hembra joven" by George Miquilena (CC0; also pitched up for "Tiny kitten"), "Meow of a Siamese cat" by freemaster2 (CC0),
-"2015-11-24 νιαούρισμα" by Tsester (CC0), "Meow of a pleading cat" and "GettingOutImpatient" by Heismark (public domain).
+Two built-in meows: the classic one and "Meow of a pleading cat" by Heismark (Wikimedia Commons, public domain).
+The BUZZ sound is a two-note doorbell chime synthesized for CallMeow.
 Users can also record their own ringtone or pick a sound file, up to 30 seconds.
 
 ## Release

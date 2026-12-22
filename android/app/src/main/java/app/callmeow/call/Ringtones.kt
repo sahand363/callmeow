@@ -25,19 +25,15 @@ object Ringtones {
 
     val builtIn = listOf(
         Tone("meow", R.raw.meow, R.string.tone_classic),
-        Tone("meow_young", R.raw.meow_young, R.string.tone_young),
-        Tone("meow_tiny", R.raw.meow_tiny, R.string.tone_tiny),
-        Tone("meow_soft", R.raw.meow_soft, R.string.tone_soft),
-        Tone("meow_siamese", R.raw.meow_siamese, R.string.tone_siamese),
         Tone("meow_pleading", R.raw.meow_pleading, R.string.tone_pleading),
-        Tone("meow_impatient", R.raw.meow_impatient, R.string.tone_impatient),
     )
 
     /** The chosen tone's id, for the settings screen. */
     val selected = MutableStateFlow("")
 
     fun current(): String {
-        val id = Prefs.ringtone.ifBlank { "meow" }
+        // a tone removed in 0.8.0 (or anything unknown) goes back to the classic meow
+        val id = Prefs.ringtone.takeIf { p -> p == CUSTOM || builtIn.any { it.id == p } } ?: "meow"
         if (selected.value != id) selected.value = id
         return id
     }

@@ -35,6 +35,7 @@ type Config struct {
 	MaxFileMB         int     `json:"max_file_mb"`         // largest photo/file one message may carry (MiB), default 100
 	WeeklyQuotaGB     int     `json:"weekly_quota_gb"`     // upload quota per user per ISO week (GiB), default 200
 	FileRetentionDays int     `json:"file_retention_days"` // uploaded files are deleted after this many days, default 60
+	SavedQuotaMB      int     `json:"saved_quota_mb"`      // Saved Messages space per user (0.8.0), default 200
 	MaxRoomSize       int     `json:"max_room_size"`       // people in one group call (0.7.0), default 8, at most 16
 	SFUPort           int     `json:"sfu_port"`            // UDP port for group-call media, 0 = the app's port number
 	Relays            []Relay `json:"relays"`              // servers abroad that pass users through to this one (0.6.0)
@@ -52,6 +53,13 @@ func (c Config) maxFileBytes() int64 {
 		return defaultMaxFileMB << 20
 	}
 	return int64(c.MaxFileMB) << 20
+}
+
+func (c Config) savedQuotaBytes() int64 {
+	if c.SavedQuotaMB <= 0 {
+		return 200 << 20
+	}
+	return int64(c.SavedQuotaMB) << 20
 }
 
 func (c Config) weeklyQuotaBytes() int64 {

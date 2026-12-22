@@ -20,6 +20,19 @@ object Store {
     val requests = MutableStateFlow<List<FriendReq>>(emptyList())
     val calls = MutableStateFlow<List<CallLog>>(emptyList())
     val typing = MutableStateFlow<Map<Long, Long>>(emptyMap())
+    /** Saved Messages (0.8.0): bytes used and the space allowed, from /api/saved. */
+    val saved = MutableStateFlow(0L to (200L shl 20))
+
+    suspend fun refreshSaved() {
+        runCatching {
+            val o = Api.obj("/api/saved")
+            saved.value = o.optLong("used") to o.optLong("quota", 200L shl 20)
+        }
+    }
+
+    private fun refreshSavedSoon() {
+        scope.launch { refreshSaved() }
+    }
     val loggedOut = MutableStateFlow(false)
 
     /** Invisible mode and the mute-everything switch, both kept on the server. */
@@ -177,7 +190,13 @@ object Store {
             Files.errors.tryEmit(Files.UploadError("file_too_large", p.name, maxBytes = lim.maxBytes))
             return
         }
-        if (lim.weekRemaining >= 0 && p.size > lim.weekRemaining) {
+        if (peer == Prefs.myId) { // Saved Messages has its own space
+            val (used, quota) = saved.value
+            if (p.size > quota - used) {
+                Files.errors.tryEmit(Files.UploadError("quota_exceeded", p.name, remaining = maxOf(quota - used, 0)))
+                return
+            }
+        } else if (lim.weekRemaining >= 0 && p.size > lim.weekRemaining) {
             Files.errors.tryEmit(Files.UploadError("quota_exceeded", p.name, remaining = lim.weekRemaining, resetsAt = lim.resetsAt))
             return
         }
@@ -214,7 +233,7 @@ object Store {
         val uri = android.net.Uri.fromFile(file)
         val p = Files.Picked(file.name, file.length(), VoiceRecorder.MIME)
         val lim = Files.limits.value
-        if (lim.weekRemaining >= 0 && p.size > lim.weekRemaining) {
+        if (peer != Prefs.myId && lim.weekRemaining >= 0 && p.size > lim.weekRemaining) {
             Files.errors.tryEmit(Files.UploadError("quota_exceeded", p.name, remaining = lim.weekRemaining, resetsAt = lim.resetsAt))
             file.delete()
             return
@@ -356,6 +375,10 @@ object Store {
                 val peer = peerOf(m)
                 val ref = ev.optString("ref", "")
                 insert(peer, m, ref)
+                if (peer == Prefs.myId) { // my own Saved Messages: nothing to notify, no friend row
+                    if (m.file != null) refreshSavedSoon()
+                    return
+                }
                 val incoming = m.from == peer
                 val viewing = openChat == peer && MeowApp.inForeground
                 bumpFriend(peer, m.body, m.createdAt, if (incoming && !viewing) 1 else 0, m.kind)
@@ -376,6 +399,7 @@ object Store {
                 chat(peerOf(m)).update { l -> l.map { if (it.id == m.id) m else it } }
             }
             "msg_deleted" -> {
+                if (ev.optLong("peer_a") == ev.optLong("peer_b")) refreshSavedSoon()
                 val id = ev.optLong("id")
                 val a = ev.optLong("peer_a")
                 val b = ev.optLong("peer_b")
@@ -385,6 +409,7 @@ object Store {
                 refresh()
             }
             "chat_cleared" -> {
+                if (ev.optLong("peer_a") == ev.optLong("peer_b")) refreshSavedSoon()
                 val a = ev.optLong("peer_a")
                 val b = ev.optLong("peer_b")
                 val peer = if (a == Prefs.myId) b else a

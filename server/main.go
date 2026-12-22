@@ -20,7 +20,7 @@ import (
 )
 
 // Version is set at build time (-ldflags "-X main.Version=0.4.0"); this is the fallback.
-var Version = "0.7.1"
+var Version = "0.8.0"
 
 //go:embed panel
 var panelFS embed.FS
@@ -264,6 +264,7 @@ func routes(pp string) *http.ServeMux {
 	mux.HandleFunc("GET /api/ice", auth(handleICE))
 	mux.HandleFunc("GET /api/calls", auth(handleCallHistory))
 	mux.HandleFunc("GET /api/rooms", auth(handleRooms))
+	mux.HandleFunc("GET /api/saved", auth(handleSaved))
 	mux.HandleFunc("GET /api/relay/tunnel", handleRelayTunnel)
 	mux.HandleFunc("POST /api/files", auth(handleUpload))
 	mux.HandleFunc("GET /api/files/{id}", auth(handleDownload))

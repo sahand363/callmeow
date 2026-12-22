@@ -328,6 +328,9 @@ func str(v any) string {
 
 func canTalk(a, b int64) bool { return areFriends(a, b) && !eitherBlocked(a, b) }
 
+// canMessage: friends, or my own Saved Messages (0.8.0: a chat with myself).
+func canMessage(a, b int64) bool { return a == b || canTalk(a, b) }
+
 func (c *client) handle(ev map[string]any) {
 	typ := str(ev["type"])
 	switch typ {
@@ -345,7 +348,7 @@ func (c *client) handle(ev map[string]any) {
 			kind = "text"
 		}
 		if (kind != "text" && !(kind == "sticker" && stickerID.MatchString(body))) ||
-			body == "" || len(body) > 8000 || !canTalk(c.uid, to) {
+			body == "" || len(body) > 8000 || !canMessage(c.uid, to) {
 			c.reply(map[string]any{"type": "error", "ref": ev["ref"], "error": "not_allowed"})
 			return
 		}
@@ -355,6 +358,11 @@ func (c *client) handle(ev map[string]any) {
 			return
 		}
 		id, _ := res.LastInsertId()
+		if to == c.uid { // Saved Messages: already "read", one copy to each of my devices
+			_, _ = db.Exec(`UPDATE messages SET delivered=1, read=1 WHERE id=?`, id)
+			hub.send(c.uid, map[string]any{"type": "msg_new", "ref": ev["ref"], "message": mustMsg(id)})
+			return
+		}
 		if hub.send(to, map[string]any{"type": "msg_new", "message": mustMsg(id)}) {
 			_, _ = db.Exec(`UPDATE messages SET delivered=1 WHERE id=?`, id)
 		}
@@ -370,7 +378,9 @@ func (c *client) handle(ev map[string]any) {
 		}
 		_, _ = db.Exec(`UPDATE messages SET body=?, edited_at=? WHERE id=?`, body, now(), id)
 		out := map[string]any{"type": "msg_edited", "message": mustMsg(id)}
-		hub.send(m.To, out)
+		if m.To != c.uid {
+			hub.send(m.To, out)
+		}
 		hub.send(c.uid, out)
 
 	case "msg_delete":
@@ -512,7 +522,9 @@ func deleteMessage(uid, id int64) bool {
 	deleteFile(m.FileID)
 	out := map[string]any{"type": "msg_deleted", "id": id, "peer_a": m.From, "peer_b": m.To}
 	hub.send(m.From, out)
-	hub.send(m.To, out)
+	if m.To != m.From {
+		hub.send(m.To, out)
+	}
 	return true
 }
 
@@ -525,7 +537,9 @@ func clearChat(uid, peer int64) {
 		deleteFile(id)
 	}
 	out := map[string]any{"type": "chat_cleared", "peer_a": uid, "peer_b": peer}
-	hub.send(peer, out)
+	if peer != uid {
+		hub.send(peer, out)
+	}
 	hub.send(uid, out)
 }
 

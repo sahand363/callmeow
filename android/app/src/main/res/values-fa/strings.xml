@@ -186,12 +186,7 @@
     <!-- 0.6.0 -->
     <string name="ringtone">صدای زنگ</string>
     <string name="tone_classic">میوی کلاسیک</string>
-    <string name="tone_young">گربه‌ی جوان</string>
-    <string name="tone_tiny">بچه‌گربه‌ی کوچولو</string>
-    <string name="tone_soft">میوی آروم</string>
-    <string name="tone_siamese">سیامی</string>
     <string name="tone_pleading">التماس</string>
-    <string name="tone_impatient">بی‌قرار</string>
     <string name="tone_custom">صدای خودم</string>
     <string name="tone_record">ضبط</string>
     <string name="tone_file">انتخاب فایل</string>
@@ -223,4 +218,9 @@
     <string name="new_group_call">تماس گروهی جدید</string>
     <string name="group_call_going">تماس گروهی با %1$s</string>
     <string name="join_again">ورود</string>
+    <!-- 0.8.0 -->
+    <string name="saved_messages">پیام‌های ذخیره‌شده</string>
+    <string name="saved_messages_hint">یادداشت‌ها و فایل‌هات، روی هر گوشی که واردش بشی</string>
+    <string name="saved_space">%1$s از %2$s</string>
+    <string name="err_saved_full">فضای پیام‌های ذخیره‌شده پره (%1$s مونده). یه چیزی اونجا پاک کن تا جا باز بشه.</string>
 </resources>

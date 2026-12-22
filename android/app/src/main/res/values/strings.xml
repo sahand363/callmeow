@@ -189,12 +189,7 @@
     <!-- 0.6.0 -->
     <string name="ringtone">Ringtone</string>
     <string name="tone_classic">Classic meow</string>
-    <string name="tone_young">Young cat</string>
-    <string name="tone_tiny">Tiny kitten</string>
-    <string name="tone_soft">Soft meow</string>
-    <string name="tone_siamese">Siamese</string>
     <string name="tone_pleading">Pleading</string>
-    <string name="tone_impatient">Impatient</string>
     <string name="tone_custom">My sound</string>
     <string name="tone_record">Record</string>
     <string name="tone_file">Choose file</string>
@@ -226,4 +221,9 @@
     <string name="new_group_call">New group call</string>
     <string name="group_call_going">Group call with %1$s</string>
     <string name="join_again">Join</string>
+    <!-- 0.8.0 -->
+    <string name="saved_messages">Saved Messages</string>
+    <string name="saved_messages_hint">Your notes and files, on every phone you sign in to</string>
+    <string name="saved_space">%1$s of %2$s</string>
+    <string name="err_saved_full">Saved Messages is full (%1$s left). Delete something there to make room.</string>
 </resources>

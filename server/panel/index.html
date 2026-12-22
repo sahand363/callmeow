@@ -98,6 +98,7 @@ th{color:var(--mute);font-weight:500;font-size:12px;text-transform:uppercase;let
     <div class="row"><div>Max file size (MB)<small>Largest photo or file one message may carry. Default 100.</small></div><input type="number" id="s_maxmb" min="1" style="width:110px"></div>
     <div class="row"><div>Weekly upload quota per user (GB)<small>Counted Monday 00:00 to Monday 00:00 (server time). Deleted files free their quota. Default 200.</small></div><input type="number" id="s_quota" min="1" style="width:110px"></div>
     <div class="row"><div>Keep files for (days)<small>Older photos and files are deleted from disk; the message stays as “file expired”. Default 60.</small></div><input type="number" id="s_ret" min="1" style="width:110px"></div>
+    <div class="row"><div>Saved Messages space (MB)<small>Each user's own notes and files. Separate from the weekly upload quota, and never expires.</small></div><input type="number" id="s_saved" min="1" style="width:110px"></div>
     <div class="row"><div>People in a group call<small>2 – 16. Each person adds one upload and the server forwards everyone's video to everyone, so server bandwidth grows fast. Default 8. Group-call media uses UDP port <span id="sfuport"></span>.</small></div><input type="number" id="s_room" min="2" max="16" style="width:110px"></div>
     <div class="row"><div style="flex:1">SMS gateway URL<small>HTTP GET with {phone} and {code} placeholders.</small><input type="url" id="s_smsurl" placeholder="https://sms.example.com/send?to={phone}&text={code}" style="margin-top:8px"></div></div>
     <div style="margin-top:14px"><button class="btn" onclick="saveSettings()">Save</button></div>
@@ -152,11 +153,11 @@ async function loadBlocks(body){const b=await api('blocks',body?{method:'POST',b
  $('#blocks').innerHTML=b.length?b.map(x=>`<tr><td>${esc(x.blocker_phone)}</td><td>${esc(x.blocked_phone)}</td><td>${x.auto?'Auto':'Manual'}</td><td>${d(x.created_at)}</td><td><button class="btn g s" onclick="loadBlocks({blocker:${x.blocker},blocked:${x.blocked}})">Remove</button></td></tr>`).join(''):'<tr><td colspan=5 class="empty">No blocks</td></tr>'}
 async function loadSettings(){const s=await api('settings');SRV=s.server_url;$('#s_relay').checked=s.relay_only;$('#s_kbps').value=s.max_video_kbps;$('#s_reg').checked=s.registration_open;
  $('#s_ab').value=s.auto_block_rejects;$('#s_sms').checked=s.sms_enabled;$('#s_smsurl').value=s.sms_provider_url||'';
- $('#s_maxmb').value=s.max_file_mb;$('#s_quota').value=s.weekly_quota_gb;$('#s_ret').value=s.file_retention_days;$('#s_room').value=s.max_room_size;$('#sfuport').textContent=s.sfu_port;$('#srvurl').textContent=SRV;
+ $('#s_maxmb').value=s.max_file_mb;$('#s_quota').value=s.weekly_quota_gb;$('#s_ret').value=s.file_retention_days;$('#s_room').value=s.max_room_size;$('#s_saved').value=s.saved_quota_mb;$('#sfuport').textContent=s.sfu_port;$('#srvurl').textContent=SRV;
  $('#qr').src='https://api.qrserver.com/v1/create-qr-code/?size=220x220&data='+encodeURIComponent(location.origin+'/download/callmeow.apk')}
 async function saveSettings(){await api('settings',{method:'POST',body:{relay_only:$('#s_relay').checked,max_video_kbps:+$('#s_kbps').value,registration_open:$('#s_reg').checked,
  auto_block_rejects:+$('#s_ab').value,sms_enabled:$('#s_sms').checked,sms_provider_url:$('#s_smsurl').value,
- max_file_mb:+$('#s_maxmb').value,weekly_quota_gb:+$('#s_quota').value,file_retention_days:+$('#s_ret').value,max_room_size:+$('#s_room').value}});toast('Saved');loadSettings()}
+ max_file_mb:+$('#s_maxmb').value,weekly_quota_gb:+$('#s_quota').value,file_retention_days:+$('#s_ret').value,max_room_size:+$('#s_room').value,saved_quota_mb:+$('#s_saved').value}});toast('Saved');loadSettings()}
 let RELAYS=[];
 async function loadRelays(o){try{RELAYS=await api('relays',o)}catch(e){$('#rerr').textContent=({invalid_ip:'That is not an IP address',relay_exists:'This relay is already added',same_as_server:'That is this server\'s own IP',invalid_name:'Use letters, numbers, spaces, . _ -'})[e]||e;return}
  $('#rerr').textContent='';

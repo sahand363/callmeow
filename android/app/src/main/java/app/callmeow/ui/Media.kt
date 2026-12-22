@@ -482,9 +482,11 @@ fun ImageViewer(m: Msg, onDismiss: () -> Unit, onSave: (Msg) -> Unit) {
 
 /** Why an upload didn't go through, in plain words. */
 @Composable
-fun UploadErrorDialog(e: Files.UploadError, onDismiss: () -> Unit) {
+fun UploadErrorDialog(e: Files.UploadError, saved: Boolean = false, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
-    val text = when (e.code) {
+    val text = when {
+        saved && e.code == "quota_exceeded" -> stringResource(R.string.err_saved_full, DataUsage.format(e.remaining))
+        else -> when (e.code) {
         "file_too_large" -> stringResource(R.string.err_file_too_large, e.name, DataUsage.format(e.maxBytes))
         "quota_exceeded" -> stringResource(
             R.string.err_quota,
@@ -493,6 +495,7 @@ fun UploadErrorDialog(e: Files.UploadError, onDismiss: () -> Unit) {
         )
         "server_disk_full" -> stringResource(R.string.err_disk_full)
         else -> stringResource(R.string.err_upload_failed, e.name)
+        }
     }
     AlertDialog(
         onDismissRequest = onDismiss,

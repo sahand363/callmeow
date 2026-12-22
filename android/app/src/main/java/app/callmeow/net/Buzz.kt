@@ -32,7 +32,7 @@ object Buzz {
                             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                             .build(),
                     )
-                    val afd = c.resources.openRawResourceFd(R.raw.meow)
+                    val afd = c.resources.openRawResourceFd(R.raw.doorbell)
                     setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
                     afd.close()
                     setOnCompletionListener { it.release() }

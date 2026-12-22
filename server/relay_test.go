@@ -1,6 +1,10 @@
 package main
 
 import (
+	"time"
+
+	"github.com/gorilla/websocket"
+
 	"bytes"
 	"encoding/json"
 	"net"
@@ -122,6 +126,44 @@ func TestRelayPipe(t *testing.T) {
 		resp.Body.Close()
 		if v["server_version"] != Version {
 			t.Fatalf("through the relay: %v", v)
+		}
+	}
+}
+
+// The app's socket through a relay: the WebSocket upgrade must pass the byte pipe.
+func TestRelayWebSocket(t *testing.T) {
+	e := setup(t)
+	rc := RelayConfig{Upstream: strings.TrimPrefix(e.srv.URL, "http://")}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go relayPipe(rc, c)
+		}
+	}()
+	h := http.Header{}
+	h.Set("Authorization", "Bearer "+e.tok[e.a])
+	ws, _, err := websocket.DefaultDialer.Dial("ws://"+ln.Addr().String()+"/ws", h)
+	if err != nil {
+		t.Fatalf("socket through relay: %v", err)
+	}
+	defer ws.Close()
+	_ = ws.WriteJSON(map[string]any{"type": "ping"})
+	_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for {
+		var ev map[string]any
+		if err := ws.ReadJSON(&ev); err != nil {
+			t.Fatalf("no pong: %v", err)
+		}
+		if ev["type"] == "pong" {
+			return
 		}
 	}
 }
