@@ -89,8 +89,38 @@ jobs:
           name: android
           path: dist/*
 
+  windows:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Build Windows app
+        working-directory: desktop
+        shell: bash
+        run: |
+          V="${{ needs.version.outputs.name }}"
+          # release builds carry the tag's version; other builds keep the one in tauri.conf.json
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then CFG="{\"version\":\"$V\"}"; else CFG="{}"; fi
+          npx --yes @tauri-apps/cli@2 build --config "$CFG"
+      - name: Collect
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp desktop/src-tauri/target/release/bundle/nsis/*-setup.exe dist/CallMeow-Windows-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*
+
   publish:
-    needs: [version, server, android]
+    needs: [version, server, android, windows]
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
     steps:
