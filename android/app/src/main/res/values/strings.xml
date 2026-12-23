@@ -226,4 +226,10 @@
     <string name="saved_messages_hint">Your notes and files, on every phone you sign in to</string>
     <string name="saved_space">%1$s of %2$s</string>
     <string name="err_saved_full">Saved Messages is full (%1$s left). Delete something there to make room.</string>
+    <string name="keep_connected">Stay connected in the background</string>
+    <string name="keep_connected_on">On: calls ring even when the app is closed. Android shows a small connection notification for it.</string>
+    <string name="keep_connected_off">Off: no notification, but calls and messages arrive only while CallMeow is open.</string>
+    <string name="keep_connected_q">Turn off the background connection?</string>
+    <string name="keep_connected_q_text">The connection notification goes away for good. When CallMeow is closed, calls won\'t ring and messages arrive the next time you open it.</string>
+    <string name="keep_connected_turn_off">Turn off</string>
 </resources>

@@ -1,4 +1,4 @@
-// CallMeow for Windows (0.8.2): chat only. Talks to the same server API and WebSocket as the
+// CallMeow for Windows (0.8.3): chat only. Talks to the same server API and WebSocket as the
 // Android app: sign in, friends, chats, Saved Messages, stickers, photos and files, voice
 // playback, BUZZ and notifications. Calls stay on the phone.
 'use strict';
@@ -212,7 +212,7 @@ $('addBtn').onclick = () => modal('<b>افزودن دوست</b><input id="addPho
 ], 'addPhone');
 
 $('menuBtn').onclick = (e) => menu(e, [
-  ['نسخه و سرور', async () => { let v = ''; try { v = (await api('/api/app')).server_version; } catch (_) {} modal(`CallMeow ویندوز ۰.۸.۲<br><span class="muted small" dir="ltr">${esc(S.server)} · server ${esc(v)}</span>`, [['باشه']]); }],
+  ['نسخه و سرور', async () => { let v = ''; try { v = (await api('/api/app')).server_version; } catch (_) {} modal(`CallMeow ویندوز ۰.۸.۳<br><span class="muted small" dir="ltr">${esc(S.server)} · server ${esc(v)}</span>`, [['باشه']]); }],
   ['خروج از حساب', () => modal('از حساب خارج می‌شوید؟', [['انصراف'], ['خروج', () => logout(false), 'danger']]), 'danger'],
 ]);
 

@@ -223,4 +223,10 @@
     <string name="saved_messages_hint">یادداشت‌ها و فایل‌هات، روی هر گوشی که واردش بشی</string>
     <string name="saved_space">%1$s از %2$s</string>
     <string name="err_saved_full">فضای پیام‌های ذخیره‌شده پره (%1$s مونده). یه چیزی اونجا پاک کن تا جا باز بشه.</string>
+    <string name="keep_connected">اتصال دائمی در پس‌زمینه</string>
+    <string name="keep_connected_on">روشن: تماس‌ها حتی وقتی برنامه بسته‌ست زنگ می‌خورن. اندروید براش یه نوتیفیکیشن کوچیک اتصال نشون می‌ده.</string>
+    <string name="keep_connected_off">خاموش: نوتیفیکیشنی نیست، ولی تماس‌ها و پیام‌ها فقط وقتی CallMeow بازه می‌رسن.</string>
+    <string name="keep_connected_q">اتصال پس‌زمینه خاموش بشه؟</string>
+    <string name="keep_connected_q_text">نوتیفیکیشن اتصال کامل حذف می‌شه. وقتی CallMeow بسته‌ست، تماس‌ها زنگ نمی‌خورن و پیام‌ها دفعه‌ی بعد که بازش کنی می‌رسن.</string>
+    <string name="keep_connected_turn_off">خاموش کن</string>
 </resources>

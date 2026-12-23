@@ -76,7 +76,6 @@ object Notifier {
         NotificationCompat.Builder(ctx, CH_SERVICE)
             .setSmallIcon(R.drawable.ic_paw)
             .setContentTitle(ctx.getString(R.string.service_title))
-            .setContentText(ctx.getString(R.string.service_text))
             .setOngoing(true)
             .setSilent(true)
             .setShowWhen(false)

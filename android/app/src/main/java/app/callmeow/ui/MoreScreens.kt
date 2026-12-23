@@ -73,6 +73,7 @@ import app.callmeow.MainActivity
 import app.callmeow.R
 import app.callmeow.net.Api
 import app.callmeow.net.ApiError
+import app.callmeow.net.MeowService
 import app.callmeow.net.Prefs
 import app.callmeow.net.Store
 import app.callmeow.net.json
@@ -152,6 +153,8 @@ fun SettingsScreen(back: () -> Unit, activity: MainActivity) {
     val usage by DataUsage.totals.collectAsState()
     var confirmReset by remember { mutableStateOf(false) }
     var pickTone by remember { mutableStateOf(false) }
+    var keepConnected by remember { mutableStateOf(Prefs.keepConnected) }
+    var confirmNoBg by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { runCatching { DataUsage.sample() } }
 
     Scaffold(topBar = { SimpleTop(stringResource(R.string.settings), back) }) { pad ->
@@ -205,7 +208,27 @@ fun SettingsScreen(back: () -> Unit, activity: MainActivity) {
                 }
             }
             Item(Icons.Rounded.MusicNote, stringResource(R.string.ringtone), ringtoneLabel()) { pickTone = true }
-            Item(
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { if (keepConnected) confirmNoBg = true else { Prefs.keepConnected = true; keepConnected = true; MeowService.start(ctx) } }
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.NotificationsOff, null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(18.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.keep_connected), fontSize = 16.sp)
+                    Text(
+                        stringResource(if (keepConnected) R.string.keep_connected_on else R.string.keep_connected_off),
+                        fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(keepConnected, { on ->
+                    if (!on) confirmNoBg = true else { Prefs.keepConnected = true; keepConnected = true; MeowService.start(ctx) }
+                })
+            }
+            if (keepConnected) Item(
                 Icons.Rounded.NotificationsOff, stringResource(R.string.hide_service_title),
                 stringResource(if (serviceHidden) R.string.hide_service_off else R.string.hide_service_text),
             ) { runCatching { ctx.startActivity(Notifier.serviceSettingsIntent()) } }
@@ -326,6 +349,20 @@ fun SettingsScreen(back: () -> Unit, activity: MainActivity) {
                 }
             },
             confirmButton = {},
+        )
+    }
+
+    if (confirmNoBg) {
+        AlertDialog(
+            onDismissRequest = { confirmNoBg = false },
+            title = { Text(stringResource(R.string.keep_connected_q)) },
+            text = { Text(stringResource(R.string.keep_connected_q_text)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmNoBg = false; Prefs.keepConnected = false; keepConnected = false; MeowService.stop(ctx)
+                }) { Text(stringResource(R.string.keep_connected_turn_off), color = Berry) }
+            },
+            dismissButton = { TextButton(onClick = { confirmNoBg = false }) { Text(stringResource(R.string.cancel)) } },
         )
     }
 

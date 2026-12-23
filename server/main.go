@@ -20,7 +20,7 @@ import (
 )
 
 // Version is set at build time (-ldflags "-X main.Version=0.4.0"); this is the fallback.
-var Version = "0.8.2"
+var Version = "0.8.3"
 
 //go:embed panel
 var panelFS embed.FS

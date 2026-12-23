@@ -24,7 +24,17 @@ class MeowService : Service() {
         }
         when (intent?.action) {
             ACTION_CALL -> foreground(true, intent.getBooleanExtra("video", false), intent.getStringExtra("name") ?: "")
-            else -> foreground(false, false, "")
+            else -> {
+                if (!Prefs.keepConnected) {
+                    // the user turned the background connection off: no service, no notification
+                    foreground(false, false, "") // startForegroundService must still be answered
+                    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                    Store.start()
+                    return START_NOT_STICKY
+                }
+                foreground(false, false, "")
+            }
         }
         Store.start()
         Socket.poke()
@@ -76,6 +86,10 @@ class MeowService : Service() {
 
         fun start(c: Context) {
             if (!Prefs.loggedIn) return
+            if (!Prefs.keepConnected) { // 0.8.2: also ends the service after a call
+                stop(c)
+                return
+            }
             try {
                 ContextCompat.startForegroundService(c, Intent(c, MeowService::class.java).setAction(ACTION_IDLE))
             } catch (_: Exception) {

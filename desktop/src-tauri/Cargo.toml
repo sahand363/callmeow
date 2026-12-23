@@ -1,6 +1,6 @@
 [package]
 name = "callmeow-desktop"
-version = "0.8.2"
+version = "0.8.3"
 edition = "2021"
 description = "CallMeow for Windows (chat)"
 
@@ -8,7 +8,7 @@ description = "CallMeow for Windows (chat)"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-notification = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-opener = "2"

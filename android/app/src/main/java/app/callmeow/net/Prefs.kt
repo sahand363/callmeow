@@ -29,6 +29,12 @@ object Prefs {
         get() = sp.getBoolean("asked_battery", false)
         set(v) = sp.edit().putBoolean("asked_battery", v).apply()
 
+    /** 0.8.2: false = no background connection and no connection notification; calls ring only
+     *  while the app is open (or still in memory). */
+    var keepConnected: Boolean
+        get() = sp.getBoolean("keep_connected", true)
+        set(v) = sp.edit().putBoolean("keep_connected", v).apply()
+
     var ringtone: String
         get() = sp.getString("ringtone", "meow") ?: "meow"
         set(v) = sp.edit().putString("ringtone", v).apply()
