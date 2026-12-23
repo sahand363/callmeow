@@ -77,6 +77,14 @@ Two built-in meows: the classic one and "Meow of a pleading cat" by Heismark (Wi
 The BUZZ sound is a two-note doorbell chime synthesized for CallMeow.
 Users can also record their own ringtone or pick a sound file, up to 30 seconds.
 
+## Windows app (chat)
+
+`desktop/` is a small Windows app (Tauri 2) for chatting from a PC: friends, Saved Messages,
+text, emoji, stickers, photos and files (button, drag and drop, paste), voice message playback,
+BUZZ, read ticks, typing and Windows notifications. Calls stay on the phone; an incoming call
+shows a notice. Sign in with the same server address, phone number and password as on the phone
+(new accounts are made in the Android app). Each release attaches `CallMeow-Windows-Setup.exe`.
+
 ## Release
 1. Add two repository secrets once (Settings > Secrets and variables > Actions): `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD`, so every APK is signed with the same key and updates install over the old one.
 2. Publish a release with a new tag `vX.Y.Z`. GitHub Actions builds the server for amd64/arm64 and the APK and attaches them to the release, which the installer and the menu's Update use.

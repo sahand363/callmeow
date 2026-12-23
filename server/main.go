@@ -20,7 +20,7 @@ import (
 )
 
 // Version is set at build time (-ldflags "-X main.Version=0.4.0"); this is the fallback.
-var Version = "0.8.1"
+var Version = "0.8.2"
 
 //go:embed panel
 var panelFS embed.FS
@@ -298,10 +298,25 @@ func routes(pp string) *http.ServeMux {
 	return mux
 }
 
+// desktopOrigins are the origins the Windows app's web view sends (Tauri 2 on Windows and others).
+var desktopOrigins = map[string]bool{"http://tauri.localhost": true, "https://tauri.localhost": true, "tauri://localhost": true}
+
 func securityHeaders(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		// 0.8.2: the Windows app (a Tauri web view) calls the API from its own origin
+		if strings.HasPrefix(r.URL.Path, "/api/") && desktopOrigins[r.Header.Get("Origin")] {
+			w.Header().Set("Access-Control-Allow-Origin", r.Header.Get("Origin"))
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Max-Age", "86400")
+			w.Header().Set("Vary", "Origin")
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
 		if strings.HasPrefix(r.URL.Path, getCfg().PanelPath) {
 			// the panel is never reachable through a relay: people abroad must not find it
 			if relayFor(r) != nil {

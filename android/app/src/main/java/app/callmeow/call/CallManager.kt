@@ -96,6 +96,8 @@ object CallManager {
     private var remoteSet = false
     private var ref: String = ""
     private var acceptedHere = false
+    /** true on the side that sent the first offer; only it sends the ICE-restart offer (0.8.2) */
+    private var isOfferer = false
     private var maxKbps = 1200
     private var statsJob: Job? = null
 
@@ -229,6 +231,7 @@ object CallManager {
                 }
                 resetJob?.cancel()
                 acceptedHere = false
+                isOfferer = false
                 val from = User.from(ev.optJSONObject("from"))
                 val video = ev.optBoolean("video")
                 ui.value = CallUi(state = CallState.Incoming, peer = from, video = video, callId = id, camOn = video)
@@ -240,6 +243,7 @@ object CallManager {
             "call_accepted" -> if (id == s.callId && s.state == CallState.Outgoing) {
                 Ringer.stop()
                 ui.update { it.copy(state = CallState.Connecting) }
+                isOfferer = true
                 scope.launch { makeOffer() }
             }
             "call_taken" -> if (id == s.callId && s.state == CallState.Incoming && !acceptedHere) {
@@ -451,8 +455,14 @@ object CallManager {
                     }
                     PeerConnection.PeerConnectionState.DISCONNECTED -> ui.update { it.copy(reconnecting = true) }
                     PeerConnection.PeerConnectionState.FAILED -> {
-                        pc?.restartIce()
-                        delay(10_000)
+                        // 0.8.2: a real ICE restart. restartIce() alone does nothing here because
+                        // onRenegotiationNeeded is unused, so the offerer sends a fresh offer itself.
+                        ui.update { it.copy(reconnecting = true) }
+                        if (isOfferer) {
+                            pc?.restartIce()
+                            makeOffer()
+                        }
+                        delay(20_000)
                         if (pc?.connectionState() == PeerConnection.PeerConnectionState.FAILED) hangup()
                     }
                     else -> {}

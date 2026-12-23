@@ -1,12 +1,39 @@
-CallMeow 0.8.1 - files changed since 0.8.0. Release tag v0.8.1.
-Update the main server, then run the relay install command again on the Ireland server.
-The app doesn't need updating.
+CallMeow 0.8.2 - files changed since 0.8.1. Release tag v0.8.2.
+Copy these over the repo (keep the folders, including .github and .gitignore), commit, then
+publish release v0.8.2.
+Order: update the main server, run the relay install command again on the Ireland server,
+then install the new Android app. The Windows app comes with the same release.
 
-Fix: the phone behind the relay rings but the call stays on "Connecting"
-- That phone had to reach the relay's TURN port (and its UDP media range) directly. If the
-  provider's firewall in Ireland (or the phone's network/VPN) blocks those, the media never
-  starts, while chat works because it uses the relay's app port.
-- Now the relay's app port (the one in "Address for users", 8443) also carries TURN over TCP to
-  the relay's own coturn. So a phone abroad needs only that one port, like the chat.
-- Tested here: a call between a phone "here" (through the main server's tunnel) and a phone
-  "abroad" (through the relay's app port only) connects; HTTP on that port still works.
+Relay (relay.sh)
+- coturn could not read its config: /etc/callmeow-relay was 700, so coturn (user turnserver)
+  ran with defaults. Now the folder is 750 with group turnserver, the config 640.
+- coturn handed out addresses of VPN interfaces (10.77.0.1, 10.27.0.2) as relay addresses.
+  The generated turnserver.conf now has relay-ip (the public IP, or the private IP when the
+  server is behind NAT) next to external-ip.
+- These are the two fixes you made by hand on the Ireland server; a fresh install now gets them.
+
+Android (call/CallManager.kt)
+- When a 1:1 call's connection fails (network switch, VPN reconnect, a slow TURN path), the app
+  now does a real ICE restart: the caller sends a fresh offer and the call gets 20 s to come back.
+  Before, restartIce() did nothing (no renegotiation was sent) and the call hung up after 10 s.
+- Version 0.8.2 (versionCode 82).
+
+Server (server/main.go, server/cors_test.go)
+- The API answers the Windows app's web view (CORS for the Tauri origins only, preflight for
+  uploads). Other origins get nothing new. Test TestDesktopCORS.
+- The Windows app needs the main server on 0.8.2.
+
+Windows app (new folder desktop/, .github/workflows/release.yml)
+- Tauri 2, chat only: sign in with server address, phone and password (accounts are created in
+  the Android app), friends and friend requests, Saved Messages with its space bar, text with
+  reply / edit / delete, emoji and neko stickers, photos and files (button, drag and drop,
+  paste from clipboard) with upload progress, file download to Downloads, voice message playback,
+  BUZZ (doorbell sound, window shake, 1 per 10 s), read ticks, typing, online status, mute,
+  clear chat, links open in the browser, Windows notifications and taskbar flash.
+  Incoming calls show a notice only.
+- Release builds attach CallMeow-Windows-Setup.exe (installs for the current user, no admin).
+- Built in GitHub Actions on windows-latest; not compiled here. If the "windows" job fails,
+  send me its log.
+
+Not compiled here: Android (gradle runs out of memory in my sandbox) and the Windows app.
+Server: go vet and all tests pass.

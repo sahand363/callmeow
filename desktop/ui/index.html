@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CallMeow</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- sign in -->
+<section id="setup" class="screen hidden">
+  <form id="loginForm" class="card login">
+    <img src="icon.png" alt="" class="logo">
+    <h1>CallMeow</h1>
+    <p class="muted">با همان شماره و رمزی که در گوشی دارید وارد شوید.</p>
+    <label>آدرس سرور<input id="fServer" dir="ltr" placeholder="https://example.com:2053" required></label>
+    <label>شماره موبایل<input id="fPhone" dir="ltr" inputmode="tel" placeholder="+98 912 000 0000" required></label>
+    <label>رمز<input id="fPass" type="password" dir="ltr" required></label>
+    <button id="loginBtn" class="primary" type="submit">ورود</button>
+    <p id="loginErr" class="err"></p>
+    <p class="muted small">ساختن حساب فقط از برنامه‌ی اندروید است.</p>
+  </form>
+</section>
+
+<!-- main -->
+<section id="main" class="screen hidden">
+  <aside id="side">
+    <header class="sidehead">
+      <div id="meBox" class="me"></div>
+      <div class="actions">
+        <button id="addBtn" class="icon" title="افزودن دوست">＋</button>
+        <button id="menuBtn" class="icon" title="منو">⋮</button>
+      </div>
+    </header>
+    <div id="conn" class="conn hidden">در حال اتصال به سرور…</div>
+    <input id="search" class="search" placeholder="جستجو">
+    <div id="requests"></div>
+    <div id="list" class="list"></div>
+  </aside>
+
+  <main id="chat">
+    <div id="empty" class="empty">
+      <img src="icon.png" alt="" class="logo big">
+      <p class="muted">یک گفتگو را انتخاب کنید</p>
+    </div>
+    <div id="chatPane" class="hidden">
+      <header class="chathead">
+        <div class="peer">
+          <div id="peerAvatar" class="avatar"></div>
+          <div>
+            <div id="peerName" class="name"></div>
+            <div id="peerStatus" class="status muted small"></div>
+          </div>
+        </div>
+        <div class="actions">
+          <button id="buzzBtn" class="icon buzz" title="BUZZ">🔔</button>
+          <button id="chatMenuBtn" class="icon" title="بیشتر">⋮</button>
+        </div>
+      </header>
+      <div id="savedBar" class="savedbar hidden"><div class="bar"><i id="savedFill"></i></div><span id="savedText" class="small"></span></div>
+      <div id="msgs" class="msgs"></div>
+      <div id="dropHint" class="drophint hidden">فایل را اینجا رها کنید</div>
+      <div id="replyBar" class="replybar hidden"><span id="replyText"></span><button id="replyCancel" class="icon">✕</button></div>
+      <div id="uploads"></div>
+      <footer class="composer">
+        <button id="attachBtn" class="icon" title="فایل یا عکس">📎</button>
+        <button id="emojiBtn" class="icon" title="شکلک و استیکر">🙂</button>
+        <textarea id="input" rows="1" placeholder="پیام…"></textarea>
+        <button id="sendBtn" class="icon send" title="ارسال">➤</button>
+        <input id="fileInput" type="file" multiple hidden>
+      </footer>
+      <div id="picker" class="picker hidden">
+        <div class="tabs"><button data-tab="emoji" class="on">شکلک</button><button data-tab="sticker">استیکر</button></div>
+        <div id="pickEmoji" class="grid emoji"></div>
+        <div id="pickSticker" class="grid sticker hidden"></div>
+      </div>
+    </div>
+  </main>
+</section>
+
+<div id="menu" class="menu hidden"></div>
+<div id="modal" class="modalwrap hidden"><div class="card modal"><div id="modalBody"></div><div id="modalBtns" class="btns"></div></div></div>
+<div id="viewer" class="viewer hidden"><img id="viewerImg" alt=""></div>
+<div id="toast" class="toast hidden"></div>
+<audio id="doorbell" src="sounds/doorbell.ogg" preload="auto"></audio>
+
+<script src="app.js"></script>
+</body>
+</html>

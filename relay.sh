@@ -113,7 +113,8 @@ PRIV=$(hostname -I | awk '{print $1}')
   echo "listening-port=$TURN_PORT"
   echo "no-tls"
   echo "no-dtls"
-  if [[ -n "$PRIV" && "$PRIV" != "$RELAY_IP" ]]; then echo "external-ip=$RELAY_IP/$PRIV"; else echo "external-ip=$RELAY_IP"; fi
+  if [[ -n "$PRIV" && "$PRIV" != "$RELAY_IP" ]]; then echo "external-ip=$RELAY_IP/$PRIV"; echo "relay-ip=$PRIV"
+  else echo "external-ip=$RELAY_IP"; echo "relay-ip=$RELAY_IP"; fi
   echo "min-port=$MIN"
   echo "max-port=$MAX"
   echo "use-auth-secret"
@@ -135,6 +136,8 @@ PRIV=$(hostname -I | awk '{print $1}')
   echo "simple-log"
 } > "$TURNCONF"
 chmod 640 "$TURNCONF"; chgrp turnserver "$TURNCONF" 2>/dev/null || true
+# coturn runs as turnserver: it must be able to enter the folder (relay.json inside stays 600)
+chmod 750 "$ETC"; chgrp turnserver "$ETC" 2>/dev/null || true
 ok "coturn on $TURN_PORT (UDP/TCP)"
 
 say "Creating services…"
