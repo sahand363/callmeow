@@ -20,7 +20,7 @@ import (
 )
 
 // Version is set at build time (-ldflags "-X main.Version=0.4.0"); this is the fallback.
-var Version = "0.8.3"
+var Version = "0.9.0"
 
 //go:embed panel
 var panelFS embed.FS
@@ -31,7 +31,7 @@ usage:
   callmeow-server serve                 run the server
   callmeow-server set-admin USER PASS   set panel login
   callmeow-server set KEY VALUE         set a config value (domain, public_ip, cert_file, key_file, listen, relay_only, turn_port, turn_tls_port,
-                                        max_file_mb, weekly_quota_gb, file_retention_days)
+                                        max_file_mb, weekly_quota_mb, saved_quota_mb, file_retention_days, web_app)
   callmeow-server info                  print panel URL and status as JSON
   callmeow-server version
 relay (on a relay machine, see relay.sh):
@@ -115,8 +115,23 @@ func main() {
 				c.DefaultCC = strings.TrimPrefix(v, "+")
 			case "max_file_mb":
 				c.MaxFileMB, _ = strconv.Atoi(v)
-			case "weekly_quota_gb":
-				c.WeeklyQuotaGB, _ = strconv.Atoi(v)
+			case "weekly_quota_mb":
+				if n, err := strconv.Atoi(v); err == nil && n >= 1 {
+					c.WeeklyQuotaMB = n
+				} else {
+					log.Fatal("weekly_quota_mb must be a whole number of megabytes, at least 1")
+				}
+			case "weekly_quota_gb": // before 0.9.0; kept as an alias, the value is still in GB
+				if n, err := strconv.Atoi(v); err == nil && n >= 1 {
+					c.WeeklyQuotaMB = n * 1024
+					fmt.Printf("weekly_quota_mb = %d (weekly_quota_gb is old; use weekly_quota_mb)\n", c.WeeklyQuotaMB)
+				} else {
+					log.Fatal("weekly_quota_gb must be a whole number, at least 1")
+				}
+			case "saved_quota_mb":
+				c.SavedQuotaMB, _ = strconv.Atoi(v)
+			case "web_app":
+				c.WebApp = v == "true" || v == "on" || v == "1"
 			case "file_retention_days":
 				c.FileRetentionDays, _ = strconv.Atoi(v)
 			case "max_room_size":
@@ -139,6 +154,7 @@ func main() {
 			"version": Version, "panel_url": serverURL() + c.PanelPath + "/", "server_url": serverURL(),
 			"admin_user": c.AdminUser, "domain": c.Domain, "tls": c.CertFile != "", "relay_only": c.RelayOnly,
 			"turn_secret": c.TurnSecret, "turn_port": c.TurnPort, "turn_tls_port": c.TurnTLSPort,
+			"web_app": c.WebApp, "web_app_url": serverURL() + "/app/",
 		}, "", "  ")
 		fmt.Println(string(b))
 	default:
@@ -270,7 +286,12 @@ func routes(pp string) *http.ServeMux {
 	mux.HandleFunc("GET /api/files/{id}", auth(handleDownload))
 	mux.HandleFunc("GET /api/app", handleAppInfo)
 	mux.HandleFunc("POST /api/relay/hello", handleRelayHello)
+	mux.HandleFunc("GET /api/devices", auth(handleDevices))
+	mux.HandleFunc("POST /api/devices/signout", auth(handleDeviceSignout))
 	mux.HandleFunc("/ws", handleWS)
+	// 0.9.0: the browser app (PWA), same origin as the API
+	mux.Handle("GET /app", webAppHandler())
+	mux.Handle("GET /app/", webAppHandler())
 	mux.HandleFunc("GET /download/callmeow.apk", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/vnd.android.package-archive")
 		w.Header().Set("Content-Disposition", `attachment; filename="CallMeow.apk"`)

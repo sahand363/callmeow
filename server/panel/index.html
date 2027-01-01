@@ -92,11 +92,12 @@ th{color:var(--mute);font-weight:500;font-size:12px;text-transform:uppercase;let
   <div id="t-settings" class="card hide">
     <div class="row"><div>Relay all calls through this server<small>Best for a nearby low-ping server. Off allows direct device-to-device.</small></div><label class="sw"><input type="checkbox" id="s_relay"><i></i></label></div>
     <div class="row"><div>Max video bitrate (kbps)<small>300 – 8000. Higher is sharper but uses more server bandwidth.</small></div><input type="number" id="s_kbps" style="width:110px"></div>
+    <div class="row"><div>Web app enabled<small>CallMeow in the browser at <span class="mono" id="webappurl"></span> (chat, and 1:1 calls over HTTPS). Off: that address shows “not found”.</small></div><label class="sw"><input type="checkbox" id="s_web"><i></i></label></div>
     <div class="row"><div>Open registration<small>Let new phone numbers sign up from the app.</small></div><label class="sw"><input type="checkbox" id="s_reg"><i></i></label></div>
     <div class="row"><div>Auto-block after rejected requests<small>Block someone after this many rejected friend requests. 0 = off.</small></div><input type="number" id="s_ab" style="width:110px"></div>
     <div class="row"><div>SMS verification<small>Off by default. Needs an SMS gateway URL.</small></div><label class="sw"><input type="checkbox" id="s_sms"><i></i></label></div>
     <div class="row"><div>Max file size (MB)<small>Largest photo or file one message may carry. Default 100.</small></div><input type="number" id="s_maxmb" min="1" style="width:110px"></div>
-    <div class="row"><div>Weekly upload quota per user (GB)<small>Counted Monday 00:00 to Monday 00:00 (server time). Deleted files free their quota. Default 200.</small></div><input type="number" id="s_quota" min="1" style="width:110px"></div>
+    <div class="row"><div>Weekly upload quota per user (MB)<small>Photos, files and voice messages sent to friends, counted Monday 00:00 to Monday 00:00 (server time). Deleted files free their quota. Default 200 MB, at least 1.</small></div><input type="number" id="s_quota" min="1" style="width:110px"></div>
     <div class="row"><div>Keep files for (days)<small>Older photos and files are deleted from disk; the message stays as “file expired”. Default 60.</small></div><input type="number" id="s_ret" min="1" style="width:110px"></div>
     <div class="row"><div>Saved Messages space (MB)<small>Each user's own notes and files. Separate from the weekly upload quota, and never expires.</small></div><input type="number" id="s_saved" min="1" style="width:110px"></div>
     <div class="row"><div>People in a group call<small>2 – 16. Each person adds one upload and the server forwards everyone's video to everyone, so server bandwidth grows fast. Default 8. Group-call media uses UDP port <span id="sfuport"></span>.</small></div><input type="number" id="s_room" min="2" max="16" style="width:110px"></div>
@@ -118,6 +119,7 @@ th{color:var(--mute);font-weight:500;font-size:12px;text-transform:uppercase;let
 
   <div id="t-app" class="card hide">
     <div class="row"><div>Server address for the app<small id="srvurl"></small></div><button class="btn g s" onclick="copy(SRV)">Copy</button></div>
+    <div class="row"><div>Web app<small id="webapplink"></small></div><button class="btn g s" onclick="copy(WEBAPP)">Copy</button></div>
     <div class="row"><div>Android app<small id="apkv"></small></div><a class="btn s" href="/download/callmeow.apk">Download APK</a></div>
     <div style="text-align:center;padding:18px"><img id="qr" alt="" style="background:#fff;padding:10px;border-radius:12px;max-width:220px"><div class="v" style="color:var(--mute);margin-top:8px">Scan to download</div></div>
   </div>
@@ -125,7 +127,7 @@ th{color:var(--mute);font-weight:500;font-size:12px;text-transform:uppercase;let
 <div class="toast" id="toast"></div>
 
 <script>
-const $=s=>document.querySelector(s);let SRV="";
+const $=s=>document.querySelector(s);let SRV="",WEBAPP="";
 async function api(p,o={}){const r=await fetch('api/'+p,{credentials:'same-origin',headers:{'Content-Type':'application/json'},...o,body:o.body?JSON.stringify(o.body):undefined});
  if(r.status==401){show('login');throw 0}const j=await r.json().catch(()=>({}));if(!r.ok)throw j.error||'error';return j}
 function show(id){$('#login').classList.toggle('hide',id!='login');$('#app').classList.toggle('hide',id!='app')}
@@ -153,11 +155,13 @@ async function loadBlocks(body){const b=await api('blocks',body?{method:'POST',b
  $('#blocks').innerHTML=b.length?b.map(x=>`<tr><td>${esc(x.blocker_phone)}</td><td>${esc(x.blocked_phone)}</td><td>${x.auto?'Auto':'Manual'}</td><td>${d(x.created_at)}</td><td><button class="btn g s" onclick="loadBlocks({blocker:${x.blocker},blocked:${x.blocked}})">Remove</button></td></tr>`).join(''):'<tr><td colspan=5 class="empty">No blocks</td></tr>'}
 async function loadSettings(){const s=await api('settings');SRV=s.server_url;$('#s_relay').checked=s.relay_only;$('#s_kbps').value=s.max_video_kbps;$('#s_reg').checked=s.registration_open;
  $('#s_ab').value=s.auto_block_rejects;$('#s_sms').checked=s.sms_enabled;$('#s_smsurl').value=s.sms_provider_url||'';
- $('#s_maxmb').value=s.max_file_mb;$('#s_quota').value=s.weekly_quota_gb;$('#s_ret').value=s.file_retention_days;$('#s_room').value=s.max_room_size;$('#s_saved').value=s.saved_quota_mb;$('#sfuport').textContent=s.sfu_port;$('#srvurl').textContent=SRV;
+ $('#s_maxmb').value=s.max_file_mb;$('#s_quota').value=s.weekly_quota_mb;$('#s_ret').value=s.file_retention_days;$('#s_room').value=s.max_room_size;$('#s_saved').value=s.saved_quota_mb;$('#sfuport').textContent=s.sfu_port;$('#srvurl').textContent=SRV;
+ WEBAPP=s.web_app_url;$('#s_web').checked=s.web_app;$('#webappurl').textContent=WEBAPP;
+ $('#webapplink').innerHTML=s.web_app?'<a href="'+esc(WEBAPP)+'" target="_blank" rel="noopener">'+esc(WEBAPP)+'</a>'+(WEBAPP.startsWith('https:')?'':' · calls in the browser need SSL'):'Off (turn it on in Settings)';
  $('#qr').src='https://api.qrserver.com/v1/create-qr-code/?size=220x220&data='+encodeURIComponent(location.origin+'/download/callmeow.apk')}
 async function saveSettings(){await api('settings',{method:'POST',body:{relay_only:$('#s_relay').checked,max_video_kbps:+$('#s_kbps').value,registration_open:$('#s_reg').checked,
  auto_block_rejects:+$('#s_ab').value,sms_enabled:$('#s_sms').checked,sms_provider_url:$('#s_smsurl').value,
- max_file_mb:+$('#s_maxmb').value,weekly_quota_gb:+$('#s_quota').value,file_retention_days:+$('#s_ret').value,max_room_size:+$('#s_room').value,saved_quota_mb:+$('#s_saved').value}});toast('Saved');loadSettings()}
+ max_file_mb:+$('#s_maxmb').value,weekly_quota_mb:Math.max(1,Math.round(+$('#s_quota').value||1)),web_app:$('#s_web').checked,file_retention_days:+$('#s_ret').value,max_room_size:+$('#s_room').value,saved_quota_mb:+$('#s_saved').value}});toast('Saved');loadSettings()}
 let RELAYS=[];
 async function loadRelays(o){try{RELAYS=await api('relays',o)}catch(e){$('#rerr').textContent=({invalid_ip:'That is not an IP address',relay_exists:'This relay is already added',same_as_server:'That is this server\'s own IP',invalid_name:'Use letters, numbers, spaces, . _ -'})[e]||e;return}
  $('#rerr').textContent='';

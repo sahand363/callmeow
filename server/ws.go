@@ -19,6 +19,7 @@ type client struct {
 	conn  *websocket.Conn
 	out   chan []byte
 	relay string // id of the relay this connection came through, "" when direct (0.6.0)
+	token string // the sign-in this connection uses: one per device (0.9.0)
 }
 
 type Hub struct {
@@ -35,6 +36,10 @@ type activeCall struct {
 	timer    *time.Timer
 	answered bool
 	pingAt   map[int64]time.Time // last call_ping per side (0.2.5+ apps ping every 10 s)
+	// 0.9.0, several devices per person: the device (sign-in) each side is on. A call rings on
+	// all of the callee's devices; once one answers, signaling goes only to that one.
+	callerTok string
+	calleeTok string
 }
 
 // A call is dropped when a side that has been pinging goes quiet, or when a side
@@ -153,11 +158,14 @@ func (h *Hub) send(uid int64, v any) bool {
 }
 
 // sendSignal passes a call signal on; a connection behind a relay gets it without any
-// address that isn't on its relay (0.6.0).
-func (h *Hub) sendSignal(uid, callID int64, data any) {
+// address that isn't on its relay (0.6.0). With tok set, only that device gets it (0.9.0).
+func (h *Hub) sendSignal(uid int64, tok string, callID int64, data any) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for c := range h.clients[uid] {
+		if tok != "" && c.token != tok {
+			continue
+		}
 		d := data
 		if c.relay != "" {
 			rl := relayByID(c.relay)
@@ -200,6 +208,44 @@ func (h *Hub) relayOf(uid int64) string {
 		}
 	}
 	return ""
+}
+
+// sendOthers sends to all of uid's connections except one (that device's other tabs included).
+func (h *Hub) sendOthers(uid int64, except *client, v any) {
+	b, _ := json.Marshal(v)
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients[uid] {
+		if c == except {
+			continue
+		}
+		select {
+		case c.out <- b:
+		default:
+		}
+	}
+}
+
+// onlineTokens is the set of uid's sign-ins with an open connection right now.
+func (h *Hub) onlineTokens(uid int64) map[string]bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	out := map[string]bool{}
+	for c := range h.clients[uid] {
+		out[c.token] = true
+	}
+	return out
+}
+
+// kickToken closes the connections of one signed-out device.
+func (h *Hub) kickToken(uid int64, tok string) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.clients[uid] {
+		if c.token == tok {
+			_ = c.conn.Close()
+		}
+	}
 }
 
 func (h *Hub) kick(uid int64) {
@@ -247,7 +293,8 @@ const (
 )
 
 func handleWS(w http.ResponseWriter, r *http.Request) {
-	u, err := userFromToken(bearer(r))
+	tok := bearer(r)
+	u, err := userFromToken(tok)
 	if err != nil {
 		http.Error(w, "unauthorized", 401)
 		return
@@ -256,7 +303,7 @@ func handleWS(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	c := &client{uid: u.ID, conn: conn, out: make(chan []byte, 256)}
+	c := &client{uid: u.ID, conn: conn, out: make(chan []byte, 256), token: tok}
 	if rl := relayFor(r); rl != nil {
 		c.relay = rl.ID
 	}
@@ -394,6 +441,9 @@ func (c *client) handle(ev map[string]any) {
 		upTo := num(ev["up_to"])
 		_, _ = db.Exec(`UPDATE messages SET read=1, delivered=1 WHERE from_id=? AND to_id=? AND id<=?`, peer, c.uid, upTo)
 		hub.send(peer, map[string]any{"type": "msg_read", "by": c.uid, "up_to": upTo})
+		// 0.9.0: my other devices clear their unread count and notifications for this chat
+		// (a new type: apps before 0.9.0 ignore it)
+		hub.sendOthers(c.uid, c, map[string]any{"type": "read_sync", "with": peer, "up_to": upTo})
 
 	case "typing":
 		to := num(ev["to"])
@@ -431,6 +481,12 @@ func (c *client) handle(ev map[string]any) {
 			c.reply(map[string]any{"type": "call_failed", "ref": ev["ref"], "reason": "not_allowed"})
 			return
 		}
+		// 0.9.0: a call going on on another of my devices (phone in a call, calling from the web)
+		// is not a leftover: say so instead of cutting it
+		if hub.inCallOnOtherDevice(c.uid, c.token) {
+			c.reply(map[string]any{"type": "call_failed", "ref": ev["ref"], "reason": "in_call_elsewhere"})
+			return
+		}
 		// the app allows one call at a time, so any call the server still has for the caller
 		// (including an old one with this same person) is a leftover: close it
 		hub.endUserCalls(c.uid)
@@ -444,12 +500,13 @@ func (c *client) handle(ev map[string]any) {
 		}
 		res, _ := db.Exec(`INSERT INTO calls(caller,callee,video,started_at) VALUES(?,?,?,?)`, c.uid, to, v, now())
 		id, _ := res.LastInsertId()
-		ac := &activeCall{ID: id, Caller: c.uid, Callee: to, Video: video, pingAt: map[int64]time.Time{}}
+		ac := &activeCall{ID: id, Caller: c.uid, Callee: to, Video: video, pingAt: map[int64]time.Time{}, callerTok: c.token}
 		ac.timer = time.AfterFunc(45*time.Second, func() { hub.endCall(id, "missed", 0) })
 		hub.mu.Lock()
 		hub.calls[id] = ac
 		hub.mu.Unlock()
 		caller, _ := loadUser(c.uid)
+		// rings on every device the callee is signed in on (phone, web, ...)
 		hub.send(to, map[string]any{"type": "call_incoming", "call_id": id, "from": caller, "video": video})
 		c.reply(map[string]any{"type": "call_ringing", "ref": ev["ref"], "call_id": id, "online": hub.isOnline(to)})
 
@@ -458,23 +515,35 @@ func (c *client) handle(ev map[string]any) {
 		if ac == nil || ac.Callee != c.uid {
 			return
 		}
-		ac.timer.Stop()
 		hub.mu.Lock()
+		if ac.answered {
+			// already answered on another of my devices, which has the call now. call_ended is
+			// what every app version handles here (this device had already set up to answer).
+			hub.mu.Unlock()
+			c.reply(map[string]any{"type": "call_ended", "call_id": ac.ID, "status": "taken", "by": c.uid})
+			return
+		}
 		ac.answered = true
+		ac.calleeTok = c.token
 		hub.mu.Unlock()
+		ac.timer.Stop()
 		_, _ = db.Exec(`UPDATE calls SET status='answered', answered_at=? WHERE id=?`, now(), ac.ID)
 		hub.send(ac.Caller, map[string]any{"type": "call_accepted", "call_id": ac.ID})
-		// tell the callee's other devices to stop ringing
-		hub.send(c.uid, map[string]any{"type": "call_taken", "call_id": ac.ID})
+		// tell the callee's other devices to stop ringing (call_taken: Android 0.2+ knows it)
+		hub.sendOthers(c.uid, c, map[string]any{"type": "call_taken", "call_id": ac.ID})
 
 	case "call_reject":
 		ac := hub.call(num(ev["call_id"]))
-		if ac != nil && ac.Callee == c.uid {
+		if ac != nil && ac.Callee == c.uid && !hub.isAnswered(ac) {
+			// declined on one device: call_ended stops the ringing on all the others too
 			hub.endCall(ac.ID, "rejected", c.uid)
 		}
 
 	case "call_end":
 		ac := hub.call(num(ev["call_id"]))
+		if ac != nil && !hub.onCallDevice(ac, c) {
+			return // a device of mine that wasn't in this call (it was answered elsewhere)
+		}
 		if ac != nil && (ac.Caller == c.uid || ac.Callee == c.uid) {
 			status := "ended"
 			var answered int64
@@ -503,11 +572,16 @@ func (c *client) handle(ev map[string]any) {
 		if ac == nil || (ac.Caller != c.uid && ac.Callee != c.uid) {
 			return
 		}
-		peer := ac.Caller
-		if peer == c.uid {
-			peer = ac.Callee
+		if !hub.onCallDevice(ac, c) {
+			return
 		}
-		hub.sendSignal(peer, ac.ID, ev["data"])
+		peer, tok := ac.Caller, ac.callerTok
+		if peer == c.uid {
+			hub.mu.RLock()
+			peer, tok = ac.Callee, ac.calleeTok
+			hub.mu.RUnlock()
+		}
+		hub.sendSignal(peer, tok, ac.ID, ev["data"])
 	}
 }
 
@@ -576,6 +650,52 @@ func (h *Hub) call(id int64) *activeCall {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.calls[id]
+}
+
+// inCallOnOtherDevice: uid is in an answered call on another device that is still connected.
+func (h *Hub) inCallOnOtherDevice(uid int64, tok string) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, ac := range h.calls {
+		if !ac.answered {
+			continue
+		}
+		other := ""
+		if ac.Caller == uid && ac.callerTok != tok {
+			other = ac.callerTok
+		} else if ac.Callee == uid && ac.calleeTok != tok {
+			other = ac.calleeTok
+		}
+		if other == "" {
+			continue
+		}
+		for cl := range h.clients[uid] {
+			if cl.token == other {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (h *Hub) isAnswered(ac *activeCall) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return ac.answered
+}
+
+// onCallDevice: is c the device that placed or answered this call? Before the callee answers,
+// any of the callee's devices counts. A sign-in shared by several tabs counts as one device.
+func (h *Hub) onCallDevice(ac *activeCall, c *client) bool {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	switch c.uid {
+	case ac.Caller:
+		return ac.callerTok == "" || ac.callerTok == c.token
+	case ac.Callee:
+		return ac.calleeTok == "" || ac.calleeTok == c.token
+	}
+	return false
 }
 
 func (h *Hub) busy(uid int64) bool {

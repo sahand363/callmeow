@@ -221,10 +221,12 @@ type adminSettings struct {
 	AutoBlockRejects *int    `json:"auto_block_rejects"`
 	RegistrationOpen *bool   `json:"registration_open"`
 	MaxFileMB        *int    `json:"max_file_mb"`
-	WeeklyQuotaGB    *int    `json:"weekly_quota_gb"`
+	WeeklyQuotaMB    *int    `json:"weekly_quota_mb"`
+	WeeklyQuotaGB    *int    `json:"weekly_quota_gb"` // pre-0.9.0 panels; converted like the config migration
 	RetentionDays    *int    `json:"file_retention_days"`
 	MaxRoomSize      *int    `json:"max_room_size"`
 	SavedQuotaMB     *int    `json:"saved_quota_mb"`
+	WebApp           *bool   `json:"web_app"`
 }
 
 func handleAdminSettings(w http.ResponseWriter, r *http.Request) {
@@ -256,8 +258,13 @@ func handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 			if s.MaxFileMB != nil && *s.MaxFileMB >= 1 && *s.MaxFileMB <= 4096 {
 				c.MaxFileMB = *s.MaxFileMB
 			}
-			if s.WeeklyQuotaGB != nil && *s.WeeklyQuotaGB >= 1 && *s.WeeklyQuotaGB <= 100000 {
-				c.WeeklyQuotaGB = *s.WeeklyQuotaGB
+			if s.WeeklyQuotaMB != nil && *s.WeeklyQuotaMB >= 1 && *s.WeeklyQuotaMB <= 100<<20 {
+				c.WeeklyQuotaMB = *s.WeeklyQuotaMB
+			} else if s.WeeklyQuotaMB == nil && s.WeeklyQuotaGB != nil && *s.WeeklyQuotaGB >= 1 && *s.WeeklyQuotaGB <= 100000 {
+				c.WeeklyQuotaMB = quotaGBToMB(*s.WeeklyQuotaGB)
+			}
+			if s.WebApp != nil {
+				c.WebApp = *s.WebApp
 			}
 			if s.RetentionDays != nil && *s.RetentionDays >= 1 && *s.RetentionDays <= 3650 {
 				c.FileRetentionDays = *s.RetentionDays
@@ -275,7 +282,8 @@ func handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 		"relay_only": c.RelayOnly, "max_video_kbps": c.MaxVideoKbps, "sms_enabled": c.SMSEnabled,
 		"sms_provider_url": c.SMSProviderURL, "auto_block_rejects": c.AutoBlockRejects,
 		"registration_open": c.RegistrationOpen, "server_url": serverURL(),
-		"max_file_mb": c.maxFileBytes() >> 20, "weekly_quota_gb": c.weeklyQuotaBytes() >> 30,
+		"max_file_mb": c.maxFileBytes() >> 20, "weekly_quota_mb": c.weeklyQuotaBytes() >> 20,
+		"saved_quota_mb": c.savedQuotaBytes() >> 20, "web_app": c.WebApp, "web_app_url": serverURL() + "/app/",
 		"file_retention_days": int(c.retention() / (24 * time.Hour)),
 		"max_room_size":       c.maxRoomSize(), "sfu_port": c.sfuPort(),
 	})

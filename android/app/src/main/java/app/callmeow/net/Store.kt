@@ -422,6 +422,11 @@ object Store {
                 val upTo = ev.optLong("up_to")
                 chat(peer).update { l -> l.map { if (it.from == Prefs.myId && !it.pending && it.id <= upTo) it.copy(read = true, delivered = true) else it } }
             }
+            "read_sync" -> { // 0.9.0: read on another of my devices (web, Windows): clear it here too
+                val peer = ev.optLong("with")
+                friends.update { l -> l.map { if (it.user.id == peer) it.copy(unread = 0) else it } }
+                Notifier.cancelChat(peer)
+            }
             "msg_delivered" -> {
                 val id = ev.optLong("id")
                 synchronized(chats) { chats.values.toList() }.forEach { f ->

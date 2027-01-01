@@ -33,17 +33,18 @@ type Config struct {
 	DataDir           string  `json:"data_dir"`            // /var/lib/callmeow
 	DefaultCC         string  `json:"default_cc"`          // country code for numbers typed with a leading 0, e.g. "98"
 	MaxFileMB         int     `json:"max_file_mb"`         // largest photo/file one message may carry (MiB), default 100
-	WeeklyQuotaGB     int     `json:"weekly_quota_gb"`     // upload quota per user per ISO week (GiB), default 200
+	WeeklyQuotaMB     int     `json:"weekly_quota_mb"`     // upload quota per user per ISO week (MiB), default 200 (0.9.0; was weekly_quota_gb)
 	FileRetentionDays int     `json:"file_retention_days"` // uploaded files are deleted after this many days, default 60
 	SavedQuotaMB      int     `json:"saved_quota_mb"`      // Saved Messages space per user (0.8.0), default 200
 	MaxRoomSize       int     `json:"max_room_size"`       // people in one group call (0.7.0), default 8, at most 16
 	SFUPort           int     `json:"sfu_port"`            // UDP port for group-call media, 0 = the app's port number
 	Relays            []Relay `json:"relays"`              // servers abroad that pass users through to this one (0.6.0)
+	WebApp            bool    `json:"web_app"`             // serve the browser app at /app/ (0.9.0), default on
 }
 
 const (
 	defaultMaxFileMB         = 100
-	defaultWeeklyQuotaGB     = 200
+	defaultWeeklyQuotaMB     = 200
 	defaultFileRetentionDays = 60
 )
 
@@ -63,10 +64,10 @@ func (c Config) savedQuotaBytes() int64 {
 }
 
 func (c Config) weeklyQuotaBytes() int64 {
-	if c.WeeklyQuotaGB <= 0 {
-		return defaultWeeklyQuotaGB << 30
+	if c.WeeklyQuotaMB <= 0 {
+		return defaultWeeklyQuotaMB << 20
 	}
-	return int64(c.WeeklyQuotaGB) << 30
+	return int64(c.WeeklyQuotaMB) << 20
 }
 
 func (c Config) retention() time.Duration {
@@ -105,8 +106,9 @@ func defaultConfig() *Config {
 		DataDir:           "/var/lib/callmeow",
 		DefaultCC:         "98",
 		MaxFileMB:         defaultMaxFileMB,
-		WeeklyQuotaGB:     defaultWeeklyQuotaGB,
+		WeeklyQuotaMB:     defaultWeeklyQuotaMB,
 		FileRetentionDays: defaultFileRetentionDays,
+		WebApp:            true,
 	}
 }
 
@@ -132,7 +134,40 @@ func loadConfig() (*Config, error) {
 		c.ConfigRev = 1
 		_ = saveConfig(c)
 	}
+	if migrateQuotaMB(c, b) {
+		_ = saveConfig(c)
+	}
 	return c, nil
+}
+
+// migrateQuotaMB moves the old weekly_quota_gb setting to weekly_quota_mb (0.9.0). The quota was
+// meant in megabytes: the old default of 200 (GB) becomes the new default of 200 MB; any other
+// value someone chose on purpose keeps its size (N GB = N*1024 MB). Returns true when the file
+// still had the old key and must be saved without it.
+func migrateQuotaMB(c *Config, raw []byte) bool {
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(raw, &keys) != nil {
+		return false
+	}
+	old, hasOld := keys["weekly_quota_gb"]
+	if !hasOld {
+		return false
+	}
+	if _, hasNew := keys["weekly_quota_mb"]; !hasNew {
+		var gb int
+		_ = json.Unmarshal(old, &gb)
+		c.WeeklyQuotaMB = quotaGBToMB(gb)
+	}
+	return true
+}
+
+// quotaGBToMB converts an old weekly_quota_gb value: 200 (the old default) and unset values
+// become the 200 MB default, anything else N GB becomes N*1024 MB.
+func quotaGBToMB(gb int) int {
+	if gb <= 0 || gb == 200 {
+		return defaultWeeklyQuotaMB
+	}
+	return gb * 1024
 }
 
 func saveConfig(c *Config) error {

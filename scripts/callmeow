@@ -35,6 +35,8 @@ header() {
   local ver url user tls relay
   ver=$("$BIN" version 2>/dev/null || echo "?")
   url=$(info panel_url); user=$(cfg admin_user)
+  local web; web=$(info web_app_url)
+  if [[ "$("$BIN" info 2>/dev/null | jq -r '.web_app')" == "false" ]]; then web="${D}off (panel → Settings)${N}"; elif [[ -n "$web" ]]; then web="${B}${web}${N}"; [[ -z "$(cfg cert_file)" ]] && web+="  ${D}(calls need SSL)${N}"; fi
   [[ -n "$(cfg cert_file)" ]] && tls="${G}SSL on${N}" || tls="${Y}no SSL${N}"
   [[ "$(cfg relay_only)" == "true" ]] && relay="via server" || relay="direct allowed"
   echo
@@ -43,6 +45,7 @@ header() {
   echo -e "  ${O}  > ^ <  ${N}"
   echo -e "  ${D}──────────────────────────────────────────────────────────${N}"
   echo -e "  ${D}Panel   ${N} ${B}${url}${N}"
+  [[ -n "$web" ]] && echo -e "  ${D}Web app ${N} ${web}"
   echo -e "  ${D}Login   ${N} ${user}$( [[ -f $ETC/.initial_password ]] && echo "  ${D}/ initial password:${N} ${Y}$(cat $ETC/.initial_password)${N}" )"
   echo -e "  ${D}Server  ${N} $(svc callmeow)   ${D}TURN${N} $(svc coturn)   $tls   ${D}calls:${N} $relay"
   echo -e "  ${D}Menu    ${N} type ${O}callmeow${N} in SSH to open this menu"

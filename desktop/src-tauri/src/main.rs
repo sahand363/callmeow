@@ -1,4 +1,5 @@
-// CallMeow for Windows: a small native window around the chat UI in ../ui.
+// CallMeow for Windows: a small native window around the chat UI in ../../server/webapp (0.9.0:
+// the same files the server serves as the web app at /app/).
 // 0.8.3: closing or minimizing the window keeps CallMeow running in the tray (messages and
 // notifications keep coming); right-click the tray icon and choose Exit to quit.
 // No console window in release builds.
