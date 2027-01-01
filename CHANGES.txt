@@ -1,26 +1,74 @@
-CallMeow 0.8.3 - files changed since 0.8.2. Release tag v0.8.3.
-Copy these over the repo, commit, then publish release v0.8.3.
-The server has no changes except its version number; updating it is optional.
+CallMeow 0.9.0 - files changed since 0.8.3. Release tag v0.9.0.
+Copy these over the repo, commit, then publish release v0.9.0.
 
-Windows app (desktop/src-tauri/src/main.rs, Cargo.toml, tauri.conf.json)
-- CallMeow now lives in the tray. The close button (X) and minimize both hide the window to the
-  tray; messages, BUZZ and notifications keep coming.
-- Left-click the tray icon to open the window. Right-click for the menu: "Open CallMeow" and
-  "Exit". Exit is the only way to quit fully.
-- The first time the window goes to the tray, a notification says so once.
-- Starting CallMeow again while it runs just brings the window back.
-- Tauri feature tray-icon turned on. Version 0.8.3.
+!!! DELETE / MOVE IN THE REPO (do this too, copying alone is not enough) !!!
+The Windows app's UI moved from desktop/ui/ to server/webapp/ (the server now serves the same
+files as the web app). Delete the whole old folder:
+    desktop/ui/                      (app.js, index.html, style.css, icon.png,
+                                      sounds/doorbell.ogg, stickers/neko_01..30.webp)
+Their new copies are in this zip under server/webapp/ (same files, some changed).
+With git:  git rm -r desktop/ui   then copy the zip's files over and commit.
+Nothing else is deleted. (If desktop/ui stays by mistake nothing breaks, it's just unused.)
 
-Android (net/MeowService.kt, net/Notifier.kt, net/Prefs.kt, ui/MoreScreens.kt, strings)
-- New switch in Settings: "Stay connected in the background" (on by default).
-  Off: the background service stops and its notification is gone for good, on every phone.
-  Trade-off: calls and messages arrive only while CallMeow is open; a dialog explains this
-  before it turns off. Turning it on again brings the service back.
-  (The old "Hide the connection notification" item stays when the switch is on. On some
-  phones, mostly Android 12 and older or Xiaomi / Samsung builds, blocking that channel makes
-  Android show its own "running in the background" notice instead, which no app can remove.)
-- The connection notification is one line now (title only, no second line of text).
-- During a call the call notification still shows, as Android requires.
-- Version 0.8.3 (versionCode 83).
+Web app (new: server/webapp/, server/webapp.go)
+- CallMeow in the browser at https://<server>/app/, served by the server itself from the binary
+  (same origin as the API, no CORS, no CDN, no outside fonts or scripts).
+- Same UI as the Windows app: one shared copy in server/webapp/. In the browser the server
+  address is the page's own, so the address field is hidden.
+- 1:1 voice and video calls with the Android app and other browsers, same /ws signaling and
+  /api/ice TURN as the phone (relay-only when the server says so). Meow ringtone (a banner if the
+  browser blocks the sound), accept/decline, mute, camera on/off, hang up, call timer, call_ping
+  every 10 s, busy / missed / declined / answered on another device. Calls need HTTPS; over http
+  the call buttons say "Calls need HTTPS: enable SSL from the callmeow menu".
+- Group call invites show "join group calls from the phone".
+- PWA: manifest (cat icon), service worker that caches the app's own files only (never /api,
+  /ws or anyone's files). Installable on PCs and Android Chrome. No Web Push: notifications only
+  while a tab or the installed app is open.
+- Menu: Devices (every sign-in, with "sign out" and "sign out all other devices"), install app,
+  turn on notifications. One-column layout on phones.
+- Upload errors say how much of the weekly quota is left and when it fills up again.
 
-Not compiled here: Android and the Windows app (built in GitHub Actions).
+Server (main.go, config.go, admin.go, ws.go, devices.go, webapp.go, panel/index.html)
+- Web app at /app/ with its own strict Content-Security-Policy. Panel Settings: "Web app enabled"
+  (on by default); off = /app/ answers 404. `callmeow-server set web_app true|false`.
+  `callmeow-server info` has web_app and web_app_url; the panel's App tab shows the link.
+- Several devices per person: a call rings on all of them. When one answers, the others get
+  call_taken (which every Android version already handles) and stop ringing; from then on only
+  the answering device gets the call's signaling. A decline on one ends the ringing everywhere.
+  A late accept or hang-up from a device that isn't in the call no longer cuts the call. Calling
+  out while another of your devices is in a call answers "in_call_elsewhere" instead of ending it.
+- Reading a chat on one device sends read_sync to your other devices (new type; older apps ignore it).
+- GET /api/devices and POST /api/devices/signout {"id"} or {"others": true}: signed-out devices
+  are disconnected at once. Device ids are a hash, never the token.
+- Weekly upload quota is now in MB: weekly_quota_mb, default 200 MB (the Saved Messages space,
+  saved_quota_mb, is separate and unchanged). Existing configs convert by themselves: the old
+  default weekly_quota_gb 200 -> 200 MB, any other N GB -> N*1024 MB. Panel field in MB (min 1).
+  `set weekly_quota_mb N`; the old `set weekly_quota_gb N` still works (sets N*1024 MB).
+  `set saved_quota_mb N` added.
+- Panel settings now also show the saved Saved Messages size (it was sent but never read back).
+- New tests: web app served and switched off, quota migration, calls ringing on several
+  devices / answered elsewhere / declined, read_sync, devices list and sign-out.
+- Version 0.9.0.
+
+SSH menu (scripts/callmeow)
+- The header shows the web app link (or "off"), with "(calls need SSL)" when there's no SSL.
+
+Windows app (desktop/src-tauri/tauri.conf.json, Cargo.toml, src/main.rs comment)
+- frontendDist now points at ../../server/webapp (the shared UI); the workflow needs no change.
+- New from the shared UI: menu -> Devices, quota message with numbers, read sync. Calls still
+  stay on the phone in the Windows app. Version 0.9.0.
+
+Android (net/Store.kt, app/build.gradle.kts)
+- Handles read_sync: reading a chat on the web or Windows clears its unread count and
+  notification on the phone.
+- Version 0.9.0 (versionCode 90).
+
+README: new "Web app" and "Several devices" sections, quota in MB.
+
+Checked here: gofmt, go vet, go build, go test ./... all pass; the real server binary served
+/app/ and two headless Chromium browsers signed in, chatted, did a video call with each other
+(connected, video both ways), a call rang on two browsers of one user and stopped on the second
+when the first answered, decline, read_sync, Devices and "sign out other devices", phone layout,
+no JS errors. Android compileDebugKotlin passes.
+Not checked here: a call between the web app and a real Android phone, calls through a real
+TURN server, the Windows app build (GitHub Actions builds it), installing the PWA on a phone.
